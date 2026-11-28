@@ -1,4 +1,10 @@
-# GoNetEm gRPC Protocol
+# gRPC Protocols
+
+SatGoNetEm has two gRPC backends: GoNetEm (default) and Ruscker (opt-in). The
+GoNetEm protocol is described first; the Ruscker v0.4.0 contract follows in
+[Ruscker protocol](#ruscker-protocol-rusckerv1).
+
+## GoNetEm gRPC Protocol
 
 SatGoNetEm talks to `gonetem-server` over gRPC. The protocol is defined in
 [`satgonetem/proto/netem.proto`](../satgonetem/proto/netem.proto) and
@@ -286,6 +292,40 @@ re-raise.
   fully or the server may continue tearing down after the client returns.
 - The generated code enforces its own gRPC/protobuf versions at import; this
   is separate from the server's protocol version.
+
+## Ruscker protocol (`ruscker.v1`)
+
+The Ruscker launcher (`network_launcher="RUSCKER"`) uses the ruscker v0.4.0
+protobuf contracts instead of `netem.proto`:
+
+| File | Contents |
+|---|---|
+| `satgonetem/proto/ruscker/v1/node.proto` | `NodeService` (nodes, exec, batch operations, stats) |
+| `satgonetem/proto/ruscker/v1/link.proto` | `LinkService` (P2P veth links, netem impairment, batch operations) |
+| `satgonetem/proto/ruscker/v1/image.proto` | `ImageService` (import/pull/build/list/remove/commit) |
+| `.../node_pb2.py`, `.../link_pb2.py`, `.../image_pb2.py` | Generated messages |
+| `.../*_pb2_grpc.py` | Generated stubs (`NodeServiceStub`, `LinkServiceStub`, `ImageServiceStub`) |
+
+Import them from the package path:
+
+```python
+from satgonetem.proto.ruscker.v1 import image_pb2, link_pb2, node_pb2
+from satgonetem.proto.ruscker.v1 import node_pb2_grpc
+
+stub = node_pb2_grpc.NodeServiceStub(channel)
+```
+
+The checked-in stubs were generated from the ruscker **v0.4.0** tag with
+`grpcio-tools==1.80.0` (gRPC plugin 1.80.0, protobuf 6.31.1). Regenerate them
+from the `.proto` files with the same tool version; do not hand-edit the
+generated modules. `satgonetem/ports.py` owns the default Rust-free transport
+adapter (`GrpcRusckerClientFactory`) and endpoint parsing.
+
+Only `NodeService`, `LinkService`, and `ImageService` are vendored: the
+`NetworkService` and `VolumeService` contracts are not used by the launcher.
+The Ruscker launcher calls the stubs directly; see [Network
+Launchers](launchers.md#rusckerlauncher) for the operations, naming scheme, and
+command-agent workaround for Ruscker v0.4.0's `Exec` capability profile.
 
 ## Related documentation
 

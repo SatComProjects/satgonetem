@@ -14,6 +14,7 @@ The contract for this tier is [Spec 0012](specs/0012-live-integration-tier.md).
 | `test_live_qos.py` | `integration` | Live `tc` TBF+netem state, `set_link_impairment`, `set_link_state` on both endpoints |
 | `test_live_scale.py` | `integration`, `slow` | 3x3 Walker constellation with all 20 directed ground-station pings |
 | `test_live_root_netns.py` | `integration`, `root` | Production `LinuxNetworkNamespace.create_veth` between two Alpine containers |
+| `test_ruscker_backend.py` | `integration` | Ruscker v0.4.0 `rusckerd`: node creation, command agent, P2P link, netem delay, teardown |
 
 An `integration` test never runs in the default suite. A `root` test also
 carries `integration`; a `slow` integration test is opt-in.
@@ -47,6 +48,20 @@ Run on Linux from the repository root with the locked environment:
 - No other GoNetEm project should be running on the host while the tier runs:
   module topologies use unique project names, but a shared server and a shared
   Docker daemon are still global state.
+- For `test_ruscker_backend.py`, a privileged `rusckerd` (ruscker v0.4.0) and
+  the FRR-based `satgonetem-ruscker:latest` image. Build/import it with
+  [`docker/build-ruscker-images.sh`](../docker/build-ruscker-images.sh), then:
+
+  ```bash
+  RUSCKER_ENDPOINT=unix:///run/ruscker/rusckerd.sock \
+  RUSCKER_IMAGE=satgonetem-ruscker:latest \
+    uv run --frozen --extra dev pytest -q -m integration \
+    tests/integration/test_ruscker_backend.py
+  ```
+
+  The daemon host must have `tc` and `ip` on `PATH`; `rusckerd` shells out to
+  `tc` for `LinkService.UpdateLink`. The Ruscker module does not use Docker or
+  GoNetEm.
 
 The session fixture reports **every** failed prerequisite in one message,
 including the exact remediation commands. It never skips.

@@ -2,9 +2,17 @@
 
 A launcher owns the lifecycle of the emulated network: it starts node
 containers, wires virtual links, applies link QoS, updates links on every
-simulation tick, and tears everything down. SatGoNetEm currently ships one
-concrete backend, `GoNetEmLauncher`, which delegates all of those operations to
-a local `gonetem-server` over gRPC.
+simulation tick, and tears everything down. SatGoNetEm ships two concrete
+backends:
+
+- `GoNetEmLauncher` (default) delegates all operations to a local
+  `gonetem-server` over gRPC.
+- `RusckerLauncher` (opt-in) talks directly to a `rusckerd` daemon through the
+  ruscker v0.4.0 gRPC API (`NodeService`, `ImageService`, `LinkService`).
+
+Select the backend with `NetworkConfig.network_launcher` (`"GONETEM"` by
+default, `"RUSCKER"` for the alternative). GoNetEm is never replaced
+implicitly.
 
 Hardware-in-the-loop links are **not** a launcher: they are handled by
 `HILManager` and excluded from the software launch. See
@@ -22,13 +30,21 @@ Hardware-in-the-loop links are **not** a launcher: they are handled by
 | `gonetem_control.py` | Optional node/interface/snapshot control RPCs |
 | `gonetem_cleanup.py` | Docker cleanup and force-close |
 | `gonetem_project.py` | `network.yml` and `.gnet` generation |
+| `ruscker_launcher.py` | Thin composition of the Ruscker mixins |
+| `ruscker_client.py` | Ruscker connection, naming, image verification |
+| `ruscker_nodes.py` | Node creation/startup and agent readiness |
+| `ruscker_links.py` | Link create/update/delete and impairment mapping |
+| `ruscker_runtime.py` | Container handle and `Exec` command transport |
+| `ruscker_teardown.py` | Close and crash-safe force-close |
+| `link_capacities.py` | Shared per-link capacity selection for both backends |
 | `hil_manager.py` | `HILManager` (standalone, not a `NetworkLauncher`) |
 
-`satgonetem.launchers` re-exports only `HILManager`. Import the GoNetEm
-backend explicitly:
+`satgonetem.launchers` re-exports only `HILManager`. Import a backend
+explicitly:
 
 ```python
 from satgonetem.launchers.gonetem_launcher import GoNetEmLauncher
+from satgonetem.launchers.ruscker_launcher import RusckerLauncher
 ```
 
 ## `NetworkLauncher` contract
@@ -306,6 +322,139 @@ cleanup can be retried) but closes the transport. It returns `True` when cleanup
 is confirmed, including when there was nothing to clean (no retained request or
 no matching containers).
 
+## `RusckerLauncher`
+
+`RusckerLauncher` is an alternative to GoNetEm, selected explicitly through
+`NetworkConfig`:
+
+```python
+from satgonetem.services.network_config import NetworkConfig
+from satgonetem.services.topology_satcom import TopologyManager
+
+config = NetworkConfig(
+    network_launcher="RUSCKER",
+    ruscker_endpoint="unix:///run/ruscker/rusckerd.sock",
+    ruscker_image="satgonetem-ruscker:latest",
+    routing="static",
+)
+topology = TopologyManager.from_file(
+    "topology_files/iridium_topology.json", network_config=config
+)
+topology.fast_start(routing_method="static")
+```
+
+It uses the ruscker **v0.4.0** protobuf contract (`ruscker.v1`) checked into
+`satgonetem/proto/ruscker/v1/`. The generated modules are produced with
+`grpcio-tools` 1.80.0, matching the GoNetEm stubs' runtime bounds.
+
+### Constructor
+
+```python
+from satgonetem.launchers.ruscker_launcher import RusckerLauncher
+
+launcher = RusckerLauncher(
+    topology_manager=topology,
+    server_address="unix:///run/ruscker/rusckerd.sock",
+    project_name="MyConstellation",
+    isl_capacity_kbps=100_000,
+    gnd_capacity_kbps=100_000,
+    ground_object_capacity_kbps=100_000,
+    image="satgonetem-ruscker:latest",
+)
+```
+
+| Argument | Meaning |
+|---|---|
+| `topology_manager` | Supplies `ruscker_image` (when `image` is omitted) and receives node runtime handles |
+| `server_address` | `unix:///path`, `http://host:port`, or `https://host:port` |
+| `project_name` | Project discriminator used in node names |
+| `image` | Default Ruscker image; `node.image` overrides it |
+| `client_factory` | Injectable `RusckerClientFactory` (tests use a fake) |
+
+Ruscker has no project namespace. Every created node name is
+`sgn<sha1(project_name)[:8]>.<node-name>`, and teardown only touches nodes with
+that prefix.
+
+### gRPC operations
+
+| Operation | RPCs |
+|---|---|
+| Image verification | `ImageService.ListImages` |
+| Node startup | `NodeService.CreateNode`, `StartNode` (`hostname`, image, `/tmp:/tmp`, `cap_add=["NET_ADMIN"]`) |
+| Commands | `NodeService.Exec` (see command transport below) |
+| Link wiring | `LinkService.CreateLink` + `UpdateLink`, with `eth<peer-id>` names |
+| Per-tick changes | `UpdateLink`, `CreateLink`, `DeleteLink`, `ListLinks` |
+| Teardown | `BatchDeleteLinks`, `BatchRemoveNodes`, per-item `DeleteLink`/`RemoveNode(force=true)` fallbacks |
+
+`start_containers` starts nodes and reports `NODE_COUNT`/`NODE_START`/
+`COMPLETED`; `wire_links` creates links and reports `LINK_COUNT`/`LINK_SETUP`.
+The returned link time from `start_containers` is `0.0` because wiring happens
+in `wire_links`, matching the launcher contract.
+
+### Command transport and the node agent
+
+Ruscker v0.4.0 runs `Exec` processes with a fixed capability profile that does
+**not** include `CAP_NET_ADMIN`. SatGoNetEm configures addresses, routes,
+qdiscs, routing daemons, and traffic tools inside each node, so the image in
+[`docker/`](../docker/README.md) ships two helpers:
+
+- `sgn-agent` runs as the node PID 1 (created with `cap_add=["NET_ADMIN"]`)
+  and executes commands on a Unix socket;
+- `sgn-exec` forwards one command to that agent.
+
+The launcher still calls `NodeService.Exec` for every command; the client/agent
+pair only bridges the capability gap. Images without these helpers fail at
+startup with an actionable error. Do not replace the image with a plain
+ruscker rootfs unless it provides the agent and client.
+
+### Link impairment
+
+Ruscker v0.4.0 applies **one** `tc netem` profile to both directions. For each
+link the launcher uses:
+
+- `delay = max(int(link.delay), 1)` ms;
+- `jitter = link.jitter` and `loss = link.loss` unchanged;
+- `rate = min(positive peer capacities)`; an unclosable link (both capacities
+  zero) gets 1 kbit so the interface exists but carries no useful traffic.
+
+Per-direction capacities, `link_netem_limit`, and `link_txqueuelen` are not
+representable and are documented limitations, not silently applied.
+
+### Images and routing limitation
+
+Build and import the image into `rusckerd` with
+[`docker/build-ruscker-images.sh`](../docker/build-ruscker-images.sh):
+
+```bash
+docker/build-ruscker-images.sh
+```
+
+The image contains **FRR**, not BIRD. SatGoNetEm's `dynamic-ospf` and
+`dynamic-isis` daemons shell out to `bird`/`birdc`, so those methods are not
+available with this image; choose `static` (default) or `sr-mpls`. FRR
+daemons are installed but no init system starts them; a future FRR-backed
+routing daemon can start the needed subset through the command agent.
+
+### Teardown
+
+`close_project` deletes tracked links, force-removes tracked nodes, and closes
+the channel. It keeps the channel open when cleanup is incomplete so the
+manager's `force_close_project()` fallback can retry. `force_close_project`
+re-lists every node with the project prefix, deletes links attached to those
+nodes, force-removes them, and returns `True` only when the daemon confirms
+cleanup.
+
+### Ruscker troubleshooting
+
+| Symptom | Cause / action |
+|---|---|
+| `cannot connect to unix://...` | `rusckerd` is not running or the endpoint is wrong |
+| `missing Ruscker image(s) ...` | Run `docker/build-ruscker-images.sh` or `ruscker image pull <ref>` |
+| `command agent did not become ready` | The image lacks `sgn-agent`/`sgn-exec` or `/run` is not writable |
+| `RusckerLauncher does not support the controller/OVS switch` | Call `start_gonetem(controller=False)` with this backend |
+| `CreateLink` fails with `FAILED_PRECONDITION` | A node is not running, or an interface name is already in use |
+| `UpdateLink` fails with `spawn tc: No such file` | Install `iproute2` (`tc`/`ip`) on the **rusckerd host**; the daemon shells out to `tc`, not the node image |
+
 ## Using the launcher directly
 
 Generating a project file does not require a running server:
@@ -343,8 +492,11 @@ topology.start_gonetem()
 The manager stores the active launcher on `topology.launcher` and resets it
 on teardown. `NetworkConfig.network_launcher` selects the backend through
 `satgonetem.launchers.registry.create_launcher`; register a custom backend with
-`register_launcher("MY_BACKEND", MyLauncher)`. GoNetEm remains the default and
-is resolved dynamically for compatibility.
+`register_launcher("MY_BACKEND", MyLauncher)`. `resolve_server_address()` maps
+the selected backend to `gonetem_server` or `ruscker_endpoint`, so the manager
+does not contain a backend-name switch. GoNetEm remains the default and is
+resolved dynamically for compatibility; `RUSCKER` is built in as the
+alternative.
 
 ## Troubleshooting
 
