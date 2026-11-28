@@ -188,7 +188,7 @@ docker build -f ruscker/Dockerfile -t satgonetem-ruscker:latest ruscker
   `TopologyManager.fast_start(routing_method="static")` with planned IPv4
   addresses and static routes applied via the node command agent.
 - Static analysis: Ruff check/format and mypy pass. Full suite:
-  2602 passed, 1 skipped, 18 deselected; coverage 91.27% (threshold 75%).
+  2603 passed, 1 skipped, 18 deselected; coverage 91.27% (threshold 75%).
 - Not verified automatically: TLS/mTLS, a remote daemon with a separate
   filesystem, and FRR-backed dynamic routing (no FRR `RoutingDaemon` exists
   yet). The image contains FRR but not BIRD, so `dynamic-ospf`/`dynamic-isis`

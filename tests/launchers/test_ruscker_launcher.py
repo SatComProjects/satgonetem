@@ -509,3 +509,34 @@ def test_impairment_treats_one_sided_zero_capacity_as_unclosable():
     )
 
     assert context.launcher._impairment_for(link).rate_kbit == 1
+
+
+def test_force_close_falls_back_after_per_item_batch_errors():
+    context = _Context()
+    context.launcher.start_containers(context.nodes)
+    link = make_link(context.nodes[0], context.nodes[1])
+    context.launcher.wire_links([link])
+
+    def batch_remove(request):
+        return SimpleNamespace(
+            results=[
+                SimpleNamespace(node_id=node_id, error="batch error")
+                for node_id in request.node_ids
+            ]
+        )
+
+    def batch_delete(request):
+        return SimpleNamespace(
+            results=[
+                SimpleNamespace(link_id=link_id, error="batch error")
+                for link_id in request.link_ids
+            ]
+        )
+
+    context.node_service.BatchRemoveNodes = batch_remove  # type: ignore[method-assign]
+    context.link_service.BatchDeleteLinks = batch_delete  # type: ignore[method-assign]
+
+    assert context.launcher.force_close_project() is True
+    assert set(context.node_service.removed) == {"node-0", "node-1"}
+    assert context.link_service.deleted == ["link-0"]
+    assert context.connection.closed is True

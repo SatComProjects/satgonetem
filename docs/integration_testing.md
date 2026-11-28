@@ -91,9 +91,13 @@ skip. The root module is not part of the automated non-root CI job.
 uv run --frozen --extra dev pytest -q
 uv run --frozen --extra dev pytest --collect-only -q   # collects 0 integration tests
 
-# Non-root live tier (smoke + QoS); this is what CI runs
+# Non-root GoNetEm live tier (smoke + QoS); this is what CI runs
 uv run --frozen --extra dev pytest tests/integration -q \
-  -m "integration and not root and not slow"
+  -m "integration and not root and not slow and not ruscker"
+
+# Ruscker live smoke (requires a privileged rusckerd + imported image)
+uv run --frozen --extra dev pytest -q -m "integration and ruscker" \
+  tests/integration/test_ruscker_backend.py
 
 # Root namespace test
 sudo -E env PATH="$PATH" .venv/bin/python -m pytest tests/integration -q \
@@ -102,7 +106,7 @@ sudo -E env PATH="$PATH" .venv/bin/python -m pytest tests/integration -q \
 # Slow 3x3 scale smoke
 uv run --frozen --extra dev pytest tests/integration -q -m "integration and slow"
 
-# Everything live
+# Everything live on a host that provides both GoNetEm and Ruscker
 uv run --frozen --extra dev pytest tests/integration -q -m integration
 ```
 

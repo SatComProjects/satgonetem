@@ -59,9 +59,10 @@ class RusckerLinkMixin:
         """Return the single Ruscker rate that best represents *link*.
 
         Ruscker v0.4.0 applies one impairment profile to both directions, so an
-        asymmetric budget link is represented by its smaller positive peer
-        capacity (conservative). A completely unclosable link gets 1 kbit so
-        the interface still exists but cannot carry useful traffic.
+        asymmetric budget link is represented by its smaller peer capacity.
+        Because a single profile cannot model one unclosable direction, any
+        non-positive peer capacity makes the whole link unclosable at 1 kbit,
+        so the interface still exists but cannot carry useful traffic.
         """
         peer1, peer2 = resolve_link_capacities(self, link)
         if peer1 <= 0 or peer2 <= 0:
