@@ -340,3 +340,87 @@ def test_create_dummy_interface_cleans_up_on_set_up_failure(
         LinuxNetworkNamespace().create_dummy_interface(123, "dummy0")
 
     ipr.link.assert_any_call("del", index=7)
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "expected"),
+    [
+        (
+            "unix:///run/ruscker/rusckerd.sock",
+            ("unix:///run/ruscker/rusckerd.sock", False),
+        ),
+        ("unix://relative.sock", ("unix:///relative.sock", False)),
+        ("unix:/run/x.sock", ("unix:///run/x.sock", False)),
+        ("/run/ruscker/rusckerd.sock", ("unix:///run/ruscker/rusckerd.sock", False)),
+        ("http://127.0.0.1:50051", ("127.0.0.1:50051", False)),
+        ("tcp://localhost:50051", ("localhost:50051", False)),
+        ("https://ruscker.example:50051", ("ruscker.example:50051", True)),
+        ("localhost:50051", ("localhost:50051", False)),
+    ],
+)
+def test_parse_grpc_endpoint_normalizes_supported_forms(endpoint, expected):
+    from satgonetem.ports import parse_grpc_endpoint
+
+    assert parse_grpc_endpoint(endpoint) == expected
+
+
+@pytest.mark.parametrize(
+    "endpoint", ["", "   ", "unix://", "unix:", "http://", "https://", "relative"]
+)
+def test_parse_grpc_endpoint_rejects_empty_or_unsupported_forms(endpoint):
+    from satgonetem.ports import parse_grpc_endpoint
+
+    with pytest.raises(ValueError, match="endpoint"):
+        parse_grpc_endpoint(endpoint)
+
+
+def test_parse_grpc_endpoint_rejects_non_strings():
+    from satgonetem.ports import parse_grpc_endpoint
+
+    with pytest.raises(TypeError, match="endpoint"):
+        parse_grpc_endpoint(123)  # type: ignore[arg-type]
+
+
+def test_ruscker_client_factory_sets_unix_authority(monkeypatch):
+    import grpc
+
+    from satgonetem.ports import GrpcRusckerClientFactory
+
+    calls: list[tuple[str, object]] = []
+
+    def fake_insecure_channel(target, options=()):
+        calls.append((target, options))
+        return MagicMock()
+
+    monkeypatch.setattr(grpc, "insecure_channel", fake_insecure_channel)
+
+    connection = GrpcRusckerClientFactory().connect("unix:///tmp/ruscker.sock")
+    try:
+        assert calls == [
+            (
+                "unix:///tmp/ruscker.sock",
+                (("grpc.default_authority", "localhost"),),
+            )
+        ]
+    finally:
+        connection.close()
+
+
+def test_ruscker_client_factory_does_not_set_authority_for_tcp(monkeypatch):
+    import grpc
+
+    from satgonetem.ports import GrpcRusckerClientFactory
+
+    calls: list[tuple[str, object]] = []
+
+    def fake_insecure_channel(target, options=()):
+        calls.append((target, options))
+        return MagicMock()
+
+    monkeypatch.setattr(grpc, "insecure_channel", fake_insecure_channel)
+
+    connection = GrpcRusckerClientFactory().connect("http://127.0.0.1:50051")
+    try:
+        assert calls == [("127.0.0.1:50051", ())]
+    finally:
+        connection.close()

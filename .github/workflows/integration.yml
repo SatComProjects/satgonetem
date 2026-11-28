@@ -37,7 +37,7 @@ jobs:
       - name: Run live integration tests
         run: >-
           uv run --frozen --extra dev pytest tests/integration -q
-          -m "integration and not root and not slow"
+          -m "integration and not root and not slow and not ruscker"
           --junitxml=integration.xml
           --log-file=integration.log
           --log-file-level=INFO

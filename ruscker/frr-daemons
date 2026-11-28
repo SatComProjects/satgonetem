@@ -1,0 +1,25 @@
+# FRR daemons enabled in the SatGoNetEm Ruscker image. Nothing starts them at
+# boot: the node PID 1 is the SatGoNetEm command agent. A routing daemon (or a
+# manual `vtysh`/`zebra`/`ospfd` invocation through the agent) starts the
+# required subset. Isis is enabled because FRR, unlike the shipped BIRD
+# builds, supports IS-IS and SR-MPLS.
+zebra=yes
+bgpd=yes
+ospfd=yes
+ospf6d=yes
+ripd=no
+ripngd=no
+isisd=yes
+pimd=no
+pim6d=no
+ldpd=no
+nhrpd=no
+eigrpd=no
+babeld=no
+sharpd=no
+pbrd=no
+bfdd=yes
+fabricd=no
+vrrpd=no
+pathd=no
+staticd=yes

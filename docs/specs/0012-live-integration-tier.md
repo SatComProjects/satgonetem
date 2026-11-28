@@ -171,3 +171,21 @@ Unverified:
   no passwordless sudo and no effective `CAP_NET_ADMIN`/`CAP_SYS_ADMIN`. Its
   non-root failure path was verified; the successful path is unverified.
 
+
+## Amendment 2026-11-28 — Ruscker live marker
+
+The Ruscker backend added a live module
+(`tests/integration/test_ruscker_backend.py`) that requires a privileged
+`rusckerd` v0.4.0 and the imported `satgonetem-ruscker:latest` image. The
+GoNetEm self-hosted runner does not provide those, so the module carries a
+dedicated `ruscker` marker (declared in `pyproject.toml`) and the nightly
+workflow selects:
+
+```bash
+-m "integration and not root and not slow and not ruscker"
+```
+
+Run it manually with `-m "integration and ruscker"` on a host that provides
+both prerequisites. This is additive: the original 0012 marker and runner
+contracts are unchanged, and the Ruscker test is still a hard failure rather
+than a skip when selected without its prerequisites.

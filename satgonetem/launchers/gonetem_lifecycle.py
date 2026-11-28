@@ -11,6 +11,7 @@ import grpc
 from google.protobuf import empty_pb2
 
 from satgonetem.launchers.gonetem_client import GoNetEmClientMixin
+from satgonetem.launchers.link_capacities import apply_default_link_capacities
 from satgonetem.proto import netem_pb2
 
 LINK_UPDATE_CHUNK_SIZE = 512
@@ -239,10 +240,13 @@ class GoNetEmLifecycleMixin(GoNetEmClientMixin):
                     exc,
                 )
 
-        # Attach gRPC client and project ID so nodes can use NodeRun
+        # Attach gRPC client and project ID so nodes can use NodeRun. Restore
+        # the Docker runtime as well: a previous Ruscker session may have
+        # replaced node.container_runtime with its own adapter.
         for node in nodes_by_name.values():
             node.grpc_client = self._client
             node.project_id = project_id
+            node.container_runtime = self._container_runtime
 
         logging.info(
             "GoNetEmLauncher: attached %d/%d containers.", attached, len(nodes_by_name)
@@ -430,20 +434,6 @@ class GoNetEmLifecycleMixin(GoNetEmClientMixin):
         self._check_link_ack(response, "LinkDel", link)
 
     def set_link_capacities(self, isl_kbps: int, gnd_kbps: int, links: list) -> None:
-        self.isl_capacity_kbps = isl_kbps
-        self.gnd_capacity_kbps = gnd_kbps
+        apply_default_link_capacities(self, isl_kbps, gnd_kbps, links)
         for link in links:
-            if not getattr(link, "use_budget", False):
-                link_type = getattr(link, "type", "")
-                if link_type == "GroundStationLink":
-                    capacity = gnd_kbps
-                elif link_type == "GroundObjectLink":
-                    capacity = self.ground_object_capacity_kbps
-                else:
-                    capacity = isl_kbps
-
-                link.default_capacity_kbps = capacity
-                link.peer1_capacity = capacity
-                link.peer2_capacity = capacity
-
             self.update_link(link)

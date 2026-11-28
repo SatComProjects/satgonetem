@@ -1,0 +1,249 @@
+syntax = "proto3";
+
+package ruscker.v1;
+
+service NodeService {
+  rpc CreateNode(CreateNodeRequest) returns (CreateNodeResponse);
+  rpc StartNode(StartNodeRequest) returns (StartNodeResponse);
+  rpc StopNode(StopNodeRequest) returns (StopNodeResponse);
+  rpc RemoveNode(RemoveNodeRequest) returns (RemoveNodeResponse);
+  rpc ListNodes(ListNodesRequest) returns (ListNodesResponse);
+  rpc InspectNode(InspectNodeRequest) returns (InspectNodeResponse);
+  rpc Exec(ExecRequest) returns (ExecResponse);
+  rpc ExecStream(stream ExecStreamInput) returns (stream ExecStreamOutput);
+  rpc StreamLogs(StreamLogsRequest) returns (stream LogChunk);
+  rpc BatchCreateNodes(BatchCreateNodesRequest) returns (BatchCreateNodesResponse);
+  rpc BatchExec(BatchExecRequest) returns (BatchExecResponse);
+  rpc BatchStopNodes(BatchStopNodesRequest) returns (BatchStopNodesResponse);
+  rpc BatchRemoveNodes(BatchRemoveNodesRequest) returns (BatchRemoveNodesResponse);
+  rpc GetNodeStats(GetNodeStatsRequest) returns (GetNodeStatsResponse);
+}
+
+message ResourceLimits {
+  uint64 memory_bytes = 1;
+  uint64 cpu_quota_us = 2;
+  uint64 cpu_period_us = 3;
+  uint64 pids_limit = 4;
+}
+
+enum NodeStatus {
+  NODE_STATUS_UNSPECIFIED = 0;
+  NODE_STATUS_CREATED = 1;
+  NODE_STATUS_RUNNING = 2;
+  NODE_STATUS_STOPPED = 3;
+  NODE_STATUS_FAILED = 4;
+}
+
+message BindMount {
+  string source = 1;
+  string target = 2;
+  bool read_only = 3;
+}
+
+message SecurityOptions {
+  repeated string cap_add = 1;
+  repeated string cap_drop = 2;
+  bool seccomp_unconfined = 3;
+}
+
+message CreateNodeRequest {
+  string name = 1;
+  string hostname = 2;
+  string rootfs = 3;
+  repeated string command = 4;
+  repeated string env = 5;
+  string workdir = 6;
+  repeated BindMount mounts = 7;
+  string image = 8;
+  ResourceLimits limits = 9;
+  SecurityOptions security = 10;
+}
+
+message CreateNodeResponse {
+  string node_id = 1;
+}
+
+message StartNodeRequest {
+  string node_id = 1;
+}
+
+message StartNodeResponse {
+  string node_id = 1;
+  int32 pid = 2;
+}
+
+message StopNodeRequest {
+  string node_id = 1;
+  uint32 timeout_seconds = 2;
+}
+
+message StopNodeResponse {
+  string node_id = 1;
+}
+
+message RemoveNodeRequest {
+  string node_id = 1;
+  bool force = 2;
+}
+
+message RemoveNodeResponse {
+  string node_id = 1;
+}
+
+message ListNodesRequest {
+  bool include_stopped = 1;
+}
+
+message NodeSummary {
+  string node_id = 1;
+  string name = 2;
+  string hostname = 3;
+  NodeStatus status = 4;
+  int32 pid = 5;
+}
+
+message ListNodesResponse {
+  repeated NodeSummary nodes = 1;
+}
+
+message InspectNodeRequest {
+  string node_id = 1;
+}
+
+message InspectNodeResponse {
+  NodeSummary summary = 1;
+  string rootfs = 2;
+  repeated string command = 3;
+  repeated string env = 4;
+  string workdir = 5;
+  repeated BindMount mounts = 6;
+  int32 exit_code = 7;
+  ResourceLimits limits = 8;
+}
+
+message ExecRequest {
+  string node_id = 1;
+  repeated string command = 2;
+  repeated string env = 3;
+  string workdir = 4;
+}
+
+message ExecResponse {
+  int32 exit_code = 1;
+  bytes stdout = 2;
+  bytes stderr = 3;
+}
+
+message ExecStart {
+  string node_id = 1;
+  repeated string command = 2;
+  repeated string env = 3;
+  string workdir = 4;
+}
+
+message ExecStreamInput {
+  oneof payload {
+    ExecStart start = 1;
+    bytes stdin = 2;
+  }
+}
+
+message ExecStreamOutput {
+  oneof payload {
+    bytes stdout = 1;
+    bytes stderr = 2;
+    int32 exit_code = 3;
+  }
+}
+
+message StreamLogsRequest {
+  string node_id = 1;
+  bool follow = 2;
+}
+
+message LogChunk {
+  bytes data = 1;
+  bool is_stderr = 2;
+}
+
+message BatchCreateNodesRequest {
+  repeated CreateNodeRequest nodes = 1;
+  bool auto_start = 2;
+}
+
+message BatchNodeResult {
+  string name = 1;
+  string node_id = 2;
+  int32 pid = 3;
+  string error = 4;
+}
+
+message BatchCreateNodesResponse {
+  repeated BatchNodeResult results = 1;
+}
+
+message BatchCommand {
+  repeated string args = 1;
+}
+
+message BatchExecRequest {
+  repeated string node_ids = 1;
+  repeated BatchCommand commands = 2;
+  repeated string env = 3;
+  string workdir = 4;
+}
+
+message BatchExecResult {
+  string node_id = 1;
+  repeated string command = 2;
+  int32 exit_code = 3;
+  bytes stdout = 4;
+  bytes stderr = 5;
+  string error = 6;
+}
+
+message BatchExecResponse {
+  repeated BatchExecResult results = 1;
+}
+
+message BatchStopNodesRequest {
+  repeated string node_ids = 1;
+  uint32 timeout_seconds = 2;
+}
+
+message BatchRemoveNodesRequest {
+  repeated string node_ids = 1;
+  bool force = 2;
+}
+
+message BatchNodeActionResult {
+  string node_id = 1;
+  string error = 2;
+}
+
+message BatchStopNodesResponse {
+  repeated BatchNodeActionResult results = 1;
+}
+
+message BatchRemoveNodesResponse {
+  repeated BatchNodeActionResult results = 1;
+}
+
+message GetNodeStatsRequest {
+  // Optional node ID or name; when empty, returns stats for all running nodes.
+  string node_id = 1;
+}
+
+message NodeStats {
+  string node_id = 1;
+  string name = 2;
+  uint64 memory_current_bytes = 3;
+  uint64 memory_max_bytes = 4;
+  uint64 cpu_usage_usec = 5;
+  uint64 pids_current = 6;
+  uint64 pids_max = 7;
+}
+
+message GetNodeStatsResponse {
+  repeated NodeStats stats = 1;
+}
