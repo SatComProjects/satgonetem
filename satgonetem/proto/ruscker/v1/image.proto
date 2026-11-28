@@ -1,0 +1,73 @@
+syntax = "proto3";
+
+package ruscker.v1;
+
+service ImageService {
+  rpc ImportImage(ImportImageRequest) returns (ImportImageResponse);
+  rpc PullImage(PullImageRequest) returns (PullImageResponse);
+  rpc ListImages(ListImagesRequest) returns (ListImagesResponse);
+  rpc RemoveImage(RemoveImageRequest) returns (RemoveImageResponse);
+  rpc BuildImage(BuildImageRequest) returns (stream BuildProgress);
+  rpc CommitNode(CommitNodeRequest) returns (CommitNodeResponse);
+}
+
+message ImageSummary {
+  string name = 1;
+  string tag = 2;
+  repeated string layers = 3;
+  string created_at = 4;
+}
+
+message ImportImageRequest {
+  string tarball_path = 1;
+  string reference = 2;
+}
+
+message ImportImageResponse {
+  ImageSummary image = 1;
+}
+
+message PullImageRequest {
+  string reference = 1;
+}
+
+message PullImageResponse {
+  ImageSummary image = 1;
+}
+
+message ListImagesRequest {}
+
+message ListImagesResponse {
+  repeated ImageSummary images = 1;
+}
+
+message RemoveImageRequest {
+  string reference = 1;
+  bool force = 2;
+}
+
+message RemoveImageResponse {
+  string reference = 1;
+}
+
+message BuildImageRequest {
+  string context_dir = 1;
+  string rusckerfile_path = 2;
+  string reference = 3;
+}
+
+message BuildProgress {
+  string step = 1;
+  string log = 2;
+  bool done = 3;
+  ImageSummary image = 4;
+}
+
+message CommitNodeRequest {
+  string node_id = 1;
+  string reference = 2;
+}
+
+message CommitNodeResponse {
+  ImageSummary image = 1;
+}

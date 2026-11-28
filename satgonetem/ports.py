@@ -83,6 +83,130 @@ class GoNetEmGrpcClientFactory:
         return _GrpcConnection(channel, netem_grpc.NetemStub(channel))
 
 
+def parse_grpc_endpoint(endpoint: str) -> tuple[str, bool]:
+    """Normalize a gRPC endpoint and report whether TLS should be used.
+
+    Args:
+        endpoint: ``unix:///path``, an absolute socket path, ``http://host:port``,
+            or ``https://host:port``.
+
+    Returns:
+        A ``(target, secure)`` tuple suitable for ``grpc.insecure_channel`` or
+        ``grpc.secure_channel``.
+
+    Raises:
+        TypeError: If *endpoint* is not a string.
+        ValueError: If *endpoint* is empty or uses an unsupported form.
+    """
+    if not isinstance(endpoint, str):
+        raise TypeError(f"gRPC endpoint must be a string, got {endpoint!r}")
+    value = endpoint.strip()
+    if not value:
+        raise ValueError("gRPC endpoint must not be empty")
+
+    if value.startswith("unix://"):
+        path = value[len("unix://") :]
+        if not path:
+            raise ValueError(f"gRPC endpoint {endpoint!r} has an empty socket path")
+        if not path.startswith("/"):
+            path = "/" + path
+        return f"unix://{path}", False
+    if value.startswith("unix:"):
+        path = value[len("unix:") :]
+        if not path:
+            raise ValueError(f"gRPC endpoint {endpoint!r} has an empty socket path")
+        if not path.startswith("/"):
+            path = "/" + path
+        return f"unix://{path}", False
+    if value.startswith("https://"):
+        target = value[len("https://") :]
+        if not target:
+            raise ValueError(f"gRPC endpoint {endpoint!r} has an empty target")
+        return target, True
+    if value.startswith("http://"):
+        target = value[len("http://") :]
+        if not target:
+            raise ValueError(f"gRPC endpoint {endpoint!r} has an empty target")
+        return target, False
+    if value.startswith("tcp://"):
+        target = value[len("tcp://") :]
+        if not target:
+            raise ValueError(f"gRPC endpoint {endpoint!r} has an empty target")
+        return target, False
+    if value.startswith("/"):
+        return f"unix://{value}", False
+    if ":" in value:
+        return value, False
+    raise ValueError(
+        f"Unsupported gRPC endpoint {endpoint!r}; expected unix:///path, "
+        "an absolute socket path, http://host:port, or https://host:port"
+    )
+
+
+@runtime_checkable
+class RusckerGrpcConnection(Protocol):
+    """A Ruscker channel plus the service stubs used by the launcher."""
+
+    channel: Any
+    node: Any
+    link: Any
+    image: Any
+
+    def close(self) -> None: ...
+
+
+class RusckerClientFactory(Protocol):
+    """Create a Ruscker gRPC connection for an endpoint."""
+
+    def connect(self, endpoint: str) -> RusckerGrpcConnection: ...
+
+
+class _RusckerGrpcConnection:
+    def __init__(self, channel: Any, node: Any, link: Any, image: Any) -> None:
+        self.channel = channel
+        self.node = node
+        self.link = link
+        self.image = image
+
+    def close(self) -> None:
+        self.channel.close()
+
+
+class GrpcRusckerClientFactory:
+    """Default adapter that creates Ruscker gRPC stubs for an endpoint."""
+
+    def connect(self, endpoint: str) -> RusckerGrpcConnection:
+        import grpc
+
+        from satgonetem.proto.ruscker.v1 import (
+            image_pb2_grpc,
+            link_pb2_grpc,
+            node_pb2_grpc,
+        )
+
+        target, secure = parse_grpc_endpoint(endpoint)
+        # gRPC Python derives an :authority from the unix socket path and
+        # percent-encodes it ("home%2F..."), which tonic rejects with an
+        # HTTP/2 PROTOCOL_ERROR. A fixed, valid authority keeps unix sockets
+        # usable without changing the server.
+        options = (
+            (("grpc.default_authority", "localhost"),)
+            if target.startswith("unix:")
+            else ()
+        )
+        channel = (
+            grpc.secure_channel(target, grpc.ssl_channel_credentials(), options=options)
+            if secure
+            else grpc.insecure_channel(target, options=options)
+        )
+        return _RusckerGrpcConnection(
+            channel,
+            node_pb2_grpc.NodeServiceStub(channel),
+            link_pb2_grpc.LinkServiceStub(channel),
+            image_pb2_grpc.ImageServiceStub(channel),
+        )
+
+
 class ContainerRuntime(Protocol):
     """Container lookup and command execution."""
 
@@ -262,9 +386,13 @@ __all__ = [
     "GoNetEmGrpcClientFactory",
     "GrpcClientFactory",
     "GrpcConnection",
+    "GrpcRusckerClientFactory",
     "LinuxNetworkNamespace",
     "NetworkNamespace",
     "ProcessRunner",
+    "RusckerClientFactory",
+    "RusckerGrpcConnection",
     "SubprocessRunner",
     "default_runner",
+    "parse_grpc_endpoint",
 ]

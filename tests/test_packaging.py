@@ -100,3 +100,33 @@ def test_generated_proto_stubs_import_against_the_locked_runtime():
 
     assert netem_pb2.DESCRIPTOR is not None
     assert netem_pb2_grpc.NetemStub is not None
+
+
+def test_ruscker_stubs_match_the_declared_runtime_bounds():
+    """The vendored ruscker v0.4.0 stubs must match the declared bounds."""
+    ruscker_dir = REPO_ROOT / "satgonetem" / "proto" / "ruscker" / "v1"
+    pb2_text = (ruscker_dir / "node_pb2.py").read_text(encoding="utf-8")
+    pb2_grpc_text = (ruscker_dir / "node_pb2_grpc.py").read_text(encoding="utf-8")
+    protobuf_stub = re.search(r"Protobuf Python Version:\s*([0-9.]+)", pb2_text)
+    grpc_stub = re.search(r"GRPC_GENERATED_VERSION = '([0-9.]+)'", pb2_grpc_text)
+    assert protobuf_stub is not None
+    assert grpc_stub is not None
+
+    assert _declared_lower_bound("protobuf") >= _version_tuple(protobuf_stub.group(1))
+    assert _declared_lower_bound("grpcio") >= _version_tuple(grpc_stub.group(1))
+
+    from satgonetem.proto.ruscker.v1 import (
+        image_pb2,
+        image_pb2_grpc,
+        link_pb2,
+        link_pb2_grpc,
+        node_pb2,
+        node_pb2_grpc,
+    )
+
+    assert node_pb2.DESCRIPTOR is not None
+    assert node_pb2_grpc.NodeServiceStub is not None
+    assert link_pb2.LINK_KIND_P2P_VETH is not None
+    assert link_pb2_grpc.LinkServiceStub is not None
+    assert image_pb2.DESCRIPTOR is not None
+    assert image_pb2_grpc.ImageServiceStub is not None
