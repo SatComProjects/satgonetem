@@ -5,7 +5,29 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+import grpc
+
 from satgonetem.proto.ruscker.v1 import link_pb2, node_pb2
+
+
+class FakeRpcError(grpc.RpcError):
+    """gRPC error with the code/details the launcher inspects."""
+
+    def __init__(self, code: grpc.StatusCode, details: str = "") -> None:
+        super().__init__(details)
+        self._code = code
+        self._details = details
+
+    def code(self) -> grpc.StatusCode:
+        return self._code
+
+    def details(self) -> str:
+        return self._details
+
+    def __str__(self) -> str:
+        return (
+            f"{self._code.name}: {self._details}" if self._details else self._code.name
+        )
 
 
 class FakeRusckerImageService:

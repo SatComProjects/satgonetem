@@ -68,7 +68,6 @@ class RusckerLauncher(
             txqueuelen,
         )
         parse_grpc_endpoint(server_address)
-        self._topology_manager = topology_manager
         self._server_address = server_address
         self._project_name = project_name
         self._default_image = image or getattr(

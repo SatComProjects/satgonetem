@@ -11,7 +11,8 @@ Prerequisites (hard failure, never a silent skip):
 Run with::
 
     RUSCKER_ENDPOINT=unix:///run/ruscker/rusckerd.sock \\
-        uv run --frozen --extra dev pytest tests/integration/test_ruscker_backend.py -q
+        uv run --frozen --extra dev pytest -q -m "integration and ruscker" \\
+        tests/integration/test_ruscker_backend.py
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from satgonetem.launchers.ruscker_launcher import RusckerLauncher
 from satgonetem.ports import GrpcRusckerClientFactory
 from satgonetem.proto.ruscker.v1 import image_pb2
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.ruscker]
 
 _DEFAULT_ENDPOINT = "unix:///run/ruscker/rusckerd.sock"
 _DEFAULT_IMAGE = "satgonetem-ruscker:latest"
@@ -108,6 +109,7 @@ def test_ruscker_runs_a_two_node_link_and_impairment(ruscker_env):
         peer2_capacity=100_000,
         use_budget=False,
     )
+    cleanup_ok = False
     try:
         launcher.start_containers(nodes, workers=2)
         assert all(node.container is not None for node in nodes)
@@ -134,4 +136,6 @@ def test_ruscker_runs_a_two_node_link_and_impairment(ruscker_env):
         rtts = [float(value) for value in re.findall(r"time=([0-9.]+) ms", output)]
         assert rtts and min(rtts) >= 180.0, output
     finally:
-        assert launcher.force_close_project() is True
+        cleanup_ok = launcher.force_close_project()
+
+    assert cleanup_ok is True

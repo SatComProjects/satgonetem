@@ -366,8 +366,8 @@ class BackendControlMixin:
         """Set loss/jitter on *link* and push the update to the backend.
 
         A failed update leaves ``link.to_update`` set so the normal link sync
-        retries it. ``launcher.update_link()`` is intentionally not used
-        because it logs and swallows backend errors.
+        retries it. Backends without a batch ``update_links`` capability use
+        the single-link ``update_link`` path, which raises on failure.
 
         Raises:
             ValueError: If no field is supplied or a value is out of range.
@@ -394,6 +394,18 @@ class BackendControlMixin:
             link.to_update = True
 
             label = self._link_label(link)
+            launcher = getattr(self, "launcher", None)
+            if getattr(launcher, "update_links", None) is None:
+                update_one = self._control_backend("update_link")
+                try:
+                    update_one(link)
+                except (RuntimeError, OSError) as exc:
+                    raise RuntimeError(
+                        f"Failed to apply link impairment to {label}: {exc}"
+                    ) from exc
+                link.to_update = False
+                return
+
             update_links = self._control_backend("update_links")
             try:
                 response = update_links([link])

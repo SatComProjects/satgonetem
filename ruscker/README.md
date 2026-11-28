@@ -14,8 +14,9 @@ is only the convenient build tool for that rootfs.
   `ethtool`, `traceroute`, `python3`, `bash`, and `coreutils`.
 - `sgn-agent`, a small command agent that runs as the node PID 1 with
   `CAP_NET_ADMIN` (see below).
-- `sgn-exec`, the unprivileged client that forwards commands to the agent
-  over a Unix socket inside the node.
+- `sgn-exec`, the capability-restricted client that forwards commands to the
+  agent over a Unix socket inside the node. It still runs as root, but under
+  Ruscker's fixed `Exec` profile without `CAP_NET_ADMIN`.
 
 Nothing starts the FRR daemons automatically: PID 1 is the command agent. A
 routing daemon (or a manual `vtysh`/`zebra`/`ospfd` command through the agent)
@@ -99,6 +100,10 @@ topology.fast_start(routing_method="static")
 applies the config before the address plan is built.
 
 ## Manual smoke test
+
+These `ruscker` CLI commands are illustrative. The launcher path above is the
+one covered by the live integration test; `image import`/`image ls` are also
+exercised by the build script.
 
 ```bash
 ruscker --endpoint unix:///run/ruscker/rusckerd.sock run \

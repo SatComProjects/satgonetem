@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import grpc
 import pytest
 
 from satgonetem.launchers.ruscker_client import DEFAULT_RUSCKER_IMAGE
 from satgonetem.launchers.ruscker_launcher import RusckerLauncher
 from satgonetem.launchers.ruscker_runtime import AGENT_COMMAND
 from tests.support.ruscker import (
+    FakeRpcError,
     FakeRusckerClientFactory,
     FakeRusckerConnection,
     FakeRusckerImageService,
@@ -436,3 +438,74 @@ def test_close_project_retains_transport_when_list_links_fails():
         context.launcher.close_project()
 
     assert context.connection.closed is False
+
+
+def test_create_link_without_summary_raises_runtime_error():
+    context = _Context()
+    context.launcher.start_containers(context.nodes)
+    context.link_service.CreateLink = lambda _request: SimpleNamespace()
+    link = make_link(context.nodes[0], context.nodes[1])
+
+    with pytest.raises(RuntimeError, match="no link id"):
+        context.launcher.add_link(link)
+
+    assert not context.launcher._link_ids
+
+
+def test_delete_link_tolerates_not_found():
+    context = _Context()
+    context.launcher.start_containers(context.nodes)
+    link = make_link(context.nodes[0], context.nodes[1])
+    context.launcher.wire_links([link])
+    code = grpc.StatusCode.NOT_FOUND
+    context.link_service.DeleteLink = lambda _request: (_ for _ in ()).throw(
+        FakeRpcError(code, "gone")
+    )
+
+    context.launcher.delete_link(link)
+
+    assert not context.launcher._link_ids
+
+
+def test_update_link_wraps_rpc_errors():
+    context = _Context()
+    context.launcher.start_containers(context.nodes)
+    link = make_link(context.nodes[0], context.nodes[1])
+    context.launcher.wire_links([link])
+    code = grpc.StatusCode.UNAVAILABLE
+    context.link_service.UpdateLink = lambda _request: (_ for _ in ()).throw(
+        FakeRpcError(code, "daemon down")
+    )
+
+    with pytest.raises(RuntimeError, match="UpdateLink failed"):
+        context.launcher.update_link(link)
+
+
+def test_force_close_treats_not_found_node_removal_as_success():
+    context = _Context()
+    context.launcher.start_containers(context.nodes)
+
+    def fail_batch(_request):
+        raise RuntimeError("batch unavailable")
+
+    code = grpc.StatusCode.NOT_FOUND
+    context.node_service.BatchRemoveNodes = fail_batch  # type: ignore[method-assign]
+    context.node_service.RemoveNode = lambda _request: (_ for _ in ()).throw(
+        FakeRpcError(code, "gone")
+    )
+
+    assert context.launcher.force_close_project() is True
+    assert context.connection.closed is True
+
+
+def test_impairment_treats_one_sided_zero_capacity_as_unclosable():
+    context = _Context()
+    link = make_link(
+        context.nodes[0],
+        context.nodes[1],
+        use_budget=True,
+        peer1_capacity=1000,
+        peer2_capacity=0,
+    )
+
+    assert context.launcher._impairment_for(link).rate_kbit == 1

@@ -46,6 +46,7 @@ class RusckerTeardownMixin:
         succeeded = True
         for start in range(0, len(ordered), BATCH_NODE_CHUNK_SIZE):
             chunk = ordered[start : start + BATCH_NODE_CHUNK_SIZE]
+            chunk_ok = True
             try:
                 response = self._node_service.BatchRemoveNodes(
                     node_pb2.BatchRemoveNodesRequest(node_ids=chunk, force=True)
@@ -57,17 +58,17 @@ class RusckerTeardownMixin:
                     exc,
                 )
                 for node_id in chunk:
-                    succeeded = self._remove_one_node(node_id) and succeeded
+                    chunk_ok = self._remove_one_node(node_id) and chunk_ok
+                succeeded = succeeded and chunk_ok
                 continue
             failures = {result.node_id for result in response.results if result.error}
             if failures:
-                succeeded = False
                 for node_id in sorted(failures):
                     logging.error(
                         "RusckerLauncher: BatchRemoveNodes failed for %s",
                         node_id,
                     )
-                    succeeded = self._remove_one_node(node_id) and succeeded
+                    chunk_ok = self._remove_one_node(node_id) and chunk_ok
             if len(response.results) != len(chunk):
                 logging.error(
                     "RusckerLauncher: BatchRemoveNodes returned %d result(s) "
@@ -75,7 +76,8 @@ class RusckerTeardownMixin:
                     len(response.results),
                     len(chunk),
                 )
-                succeeded = False
+                chunk_ok = False
+            succeeded = succeeded and chunk_ok
         return succeeded
 
     def _remove_one_node(self, node_id: str) -> bool:
@@ -123,6 +125,7 @@ class RusckerTeardownMixin:
         succeeded = True
         for start in range(0, len(ordered), BATCH_NODE_CHUNK_SIZE):
             chunk = ordered[start : start + BATCH_NODE_CHUNK_SIZE]
+            chunk_ok = True
             try:
                 response = self._link_service.BatchDeleteLinks(
                     link_pb2.BatchDeleteLinksRequest(link_ids=chunk)
@@ -134,14 +137,15 @@ class RusckerTeardownMixin:
                     exc,
                 )
                 for link_id in chunk:
-                    succeeded = self._delete_one_link(link_id) and succeeded
+                    chunk_ok = self._delete_one_link(link_id) and chunk_ok
+                succeeded = succeeded and chunk_ok
                 continue
             failures = {result.link_id for result in response.results if result.error}
             for link_id in sorted(failures):
                 logging.error(
                     "RusckerLauncher: BatchDeleteLinks failed for %s", link_id
                 )
-                succeeded = self._delete_one_link(link_id) and succeeded
+                chunk_ok = self._delete_one_link(link_id) and chunk_ok
             if len(response.results) != len(chunk):
                 logging.error(
                     "RusckerLauncher: BatchDeleteLinks returned %d result(s) "
@@ -149,7 +153,8 @@ class RusckerTeardownMixin:
                     len(response.results),
                     len(chunk),
                 )
-                succeeded = False
+                chunk_ok = False
+            succeeded = succeeded and chunk_ok
         return succeeded
 
     def _delete_one_link(self, link_id: str) -> bool:

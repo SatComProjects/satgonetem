@@ -281,11 +281,12 @@ backend lacks it.
 | `capture_interface(node_name, interface, output=None, timeout_s=30.0)` | Returns bytes and atomically writes `output` when provided |
 | `get_backend_status()` | Validates that the backend result is a JSON-serializable dict |
 | `save_snapshot(path)` | Calls `ProjectSave` and atomically replaces `path` via a temporary file |
-| `set_link_impairment(link, loss_percent=None, jitter_ms=None)` | Updates `link.loss` / `link.jitter`, marks `to_update`, calls `update_links([link])`, and inspects both the batch status and the per-link result; on any failure it raises and leaves `to_update=True` for retry |
+| `set_link_impairment(link, loss_percent=None, jitter_ms=None)` | Updates `link.loss` / `link.jitter`, marks `to_update`, pushes through the backend, and clears the flag only on success; on failure it raises and leaves `to_update=True` for retry |
 
-`set_link_impairment()` intentionally uses the verified `update_links()` batch
-rather than the singular path. If the backend has no `update_links` capability,
-the method raises rather than silently accepting an unverified impairment.
+`set_link_impairment()` uses the verified `update_links()` batch when the
+backend exposes it, and falls back to the single-link `update_link()` path
+otherwise (Ruscker v0.4.0 has no batch update RPC). Both paths raise on backend
+failure instead of silently accepting an unverified impairment.
 `add_link`/`delete_link`/`update_link` now raise on a non-OK
 `AckResponse.status` and on a closed project; HIL setup/teardown return failure
 so LinkOps keeps the operation pending for retry.
@@ -414,11 +415,18 @@ link the launcher uses:
 
 - `delay = max(int(link.delay), 1)` ms;
 - `jitter = link.jitter` and `loss = link.loss` unchanged;
-- `rate = min(positive peer capacities)`; an unclosable link (both capacities
-  zero) gets 1 kbit so the interface exists but carries no useful traffic.
+- `rate = min(peer capacities)` when both are positive; if either direction is
+  non-positive the whole link is unclosable (one `netem` profile serves both
+  directions) and gets 1 kbit so the interface exists but carries no useful
+  traffic.
 
 Per-direction capacities, `link_netem_limit`, and `link_txqueuelen` are not
 representable and are documented limitations, not silently applied.
+
+Ruscker v0.4.0 has no batch link-update RPC (`LinkUpdateMany` equivalent), so
+`LinkOpsMixin` falls back to sequential per-link `UpdateLink` calls on every
+tick. Very large topologies should account for that cost until Ruscker exposes
+a batch API.
 
 ### Images and routing limitation
 
@@ -434,6 +442,23 @@ The image contains **FRR**, not BIRD. SatGoNetEm's `dynamic-ospf` and
 available with this image; choose `static` (default) or `sr-mpls`. FRR
 daemons are installed but no init system starts them; a future FRR-backed
 routing daemon can start the needed subset through the command agent.
+
+### Same-host assumptions
+
+Nodes receive a host `/tmp` → node `/tmp` bind mount for the net-usage sampler
+and temporary traffic result files. The launcher and `rusckerd` must therefore
+share the host filesystem (the normal unix-socket deployment). A remote TCP
+endpoint is accepted by the transport but the temporary-file paths would land
+on the daemon host; that deployment is not verified.
+
+### Optional control operations
+
+`RusckerLauncher` implements the lifecycle and per-tick link contract, plus the
+single-link `update_link` path used by `set_link_impairment()`. The optional
+`BackendControlMixin` operations `restart_node`, `set_interface_state`,
+`stop_all_nodes`, `start_all_nodes`, `capture_interface`, `get_backend_status`,
+and `save_snapshot` are not implemented for Ruscker v0.4.0; the manager raises
+`RuntimeError` when they are called on this backend.
 
 ### Teardown
 

@@ -64,15 +64,18 @@ class RusckerLinkMixin:
         the interface still exists but cannot carry useful traffic.
         """
         peer1, peer2 = resolve_link_capacities(self, link)
-        positive = [capacity for capacity in (peer1, peer2) if capacity > 0]
-        if not positive:
+        if peer1 <= 0 or peer2 <= 0:
             logging.warning(
-                "RusckerLauncher: link %s<->%s has no positive capacity; using 1 kbit",
+                "RusckerLauncher: link %s<->%s has a non-positive peer "
+                "capacity (%s, %s); Ruscker applies one profile to both "
+                "directions, so the whole link is treated as unclosable at 1 kbit",
                 link.source.name,
                 link.target.name,
+                peer1,
+                peer2,
             )
             return 1
-        return min(positive)
+        return min(peer1, peer2)
 
     def _impairment_for(self, link: Any) -> Any:
         """Build the Ruscker netem profile for *link*."""
@@ -112,8 +115,8 @@ class RusckerLinkMixin:
                 f"RusckerLauncher: CreateLink failed for "
                 f"{link.source.name}<->{link.target.name}: {exc}"
             ) from exc
-        link = getattr(response, "link", None)
-        link_id = getattr(link, "link_id", "") if link is not None else ""
+        summary = getattr(response, "link", None)
+        link_id = getattr(summary, "link_id", "") if summary is not None else ""
         if not link_id:
             raise RuntimeError(
                 f"RusckerLauncher: CreateLink returned no link id for "
@@ -176,17 +179,19 @@ class RusckerLinkMixin:
 
     def update_link(self, link: Any) -> None:
         """Push the current impairment of *link* to the backend."""
+        key = self._link_key(link)
         with self._link_lock:
-            link_id = self._link_ids.get(self._link_key(link))
+            link_id = self._link_ids.get(key)
+        if not link_id:
+            link_id = self._find_link_id(link)
             if not link_id:
-                link_id = self._find_link_id(link)
-                if not link_id:
-                    raise RuntimeError(
-                        "RusckerLauncher: update_link called for an unknown link "
-                        f"{link.source.name}<->{link.target.name}"
-                    )
-                self._link_ids[self._link_key(link)] = link_id
-            self._apply_impairment(link_id, link)
+                raise RuntimeError(
+                    "RusckerLauncher: update_link called for an unknown link "
+                    f"{link.source.name}<->{link.target.name}"
+                )
+            with self._link_lock:
+                self._link_ids[key] = link_id
+        self._apply_impairment(link_id, link)
 
     def add_link(self, link: Any) -> None:
         """Create *link* and apply its initial impairment.

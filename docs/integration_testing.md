@@ -14,10 +14,13 @@ The contract for this tier is [Spec 0012](specs/0012-live-integration-tier.md).
 | `test_live_qos.py` | `integration` | Live `tc` TBF+netem state, `set_link_impairment`, `set_link_state` on both endpoints |
 | `test_live_scale.py` | `integration`, `slow` | 3x3 Walker constellation with all 20 directed ground-station pings |
 | `test_live_root_netns.py` | `integration`, `root` | Production `LinuxNetworkNamespace.create_veth` between two Alpine containers |
-| `test_ruscker_backend.py` | `integration` | Ruscker v0.4.0 `rusckerd`: node creation, command agent, P2P link, netem delay, teardown |
+| `test_ruscker_backend.py` | `integration`, `ruscker` | Ruscker v0.4.0 `rusckerd`: node creation, command agent, P2P link, netem delay, teardown |
 
 An `integration` test never runs in the default suite. A `root` test also
-carries `integration`; a `slow` integration test is opt-in.
+carries `integration`; a `slow` integration test is opt-in. The nightly
+GoNetEm live workflow selects `integration and not root and not slow and not
+ruscker`, because the Ruscker module needs a separate privileged daemon and
+image that the GoNetEm runner does not provide.
 
 The 3x3 scale module pins the simulation start to 2026-11-03 15:00:00. The
 sparse Walker shell only gives all five default ground stations a path to every
@@ -55,7 +58,7 @@ Run on Linux from the repository root with the locked environment:
   ```bash
   RUSCKER_ENDPOINT=unix:///run/ruscker/rusckerd.sock \
   RUSCKER_IMAGE=satgonetem-ruscker:latest \
-    uv run --frozen --extra dev pytest -q -m integration \
+    uv run --frozen --extra dev pytest -q -m "integration and ruscker" \
     tests/integration/test_ruscker_backend.py
   ```
 

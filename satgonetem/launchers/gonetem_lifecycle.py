@@ -240,10 +240,13 @@ class GoNetEmLifecycleMixin(GoNetEmClientMixin):
                     exc,
                 )
 
-        # Attach gRPC client and project ID so nodes can use NodeRun
+        # Attach gRPC client and project ID so nodes can use NodeRun. Restore
+        # the Docker runtime as well: a previous Ruscker session may have
+        # replaced node.container_runtime with its own adapter.
         for node in nodes_by_name.values():
             node.grpc_client = self._client
             node.project_id = project_id
+            node.container_runtime = self._container_runtime
 
         logging.info(
             "GoNetEmLauncher: attached %d/%d containers.", attached, len(nodes_by_name)

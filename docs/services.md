@@ -620,7 +620,7 @@ capability.
 | `capture_interface(node_name, interface, output=None)` | Capture bytes, atomically write optional output |
 | `get_backend_status()` | JSON-serializable node/interface status |
 | `save_snapshot(path)` | Atomic project archive snapshot |
-| `set_link_impairment(link, loss_percent=None, jitter_ms=None)` | Update loss/jitter and push a verified link update |
+| `set_link_impairment(link, loss_percent=None, jitter_ms=None)` | Update loss/jitter and push a verified link update (batch when available, single-link fallback) |
 
 `restart_node`, `stop_all_nodes`, `start_all_nodes`, `set_interface_state`,
 `set_link_state` and `set_link_impairment` serialize their state/backend

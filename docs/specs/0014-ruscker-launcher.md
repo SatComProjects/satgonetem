@@ -82,8 +82,12 @@ behaviour.
 - `update_link`, `add_link`, and `delete_link` raise on backend failure so
   `LinkOpsMixin` retains its retry flags. `add_link` rolls back a link whose
   impairment cannot be applied.
+- Ruscker v0.4.0 has no batch link-update RPC; `LinkOpsMixin` uses its
+  sequential per-link fallback. This is a documented scaling limitation.
 - Ruscker v0.4.0 applies one impairment profile to both directions. The
-  launcher uses the smaller positive peer capacity (conservative), a delay of
+  launcher uses the smaller peer capacity (conservative) when both are
+  positive; if either direction is non-positive the whole link gets the 1 kbit
+  unclosable profile. A delay of
   `max(int(link.delay), 1)` ms, and forwards loss/jitter unchanged. Queue-limit
   and `txqueuelen` settings are not representable and are ignored.
 - `close_project` deletes tracked links, force-removes nodes, and closes the
@@ -154,7 +158,7 @@ behaviour.
 |---|---|
 | Ruscker `Exec` drops `NET_ADMIN` | Node agent in the image, invoked through `NodeService.Exec`; documented |
 | Ruscker has no project namespace | Prefix node names with a project-derived hash; force-close by prefix |
-| Asymmetric capacities are flattened | Use the conservative minimum and document the limitation |
+| Asymmetric capacities are flattened | Use the smaller peer capacity, or 1 kbit when either direction is non-positive; document the limitation |
 | FRR images cannot run BIRD daemons | Document the supported routing methods; no silent fallback |
 | Overlayfs/privileged requirements | Keep live checks integration-only; report unverified environments explicitly |
 
@@ -184,7 +188,7 @@ docker build -f ruscker/Dockerfile -t satgonetem-ruscker:latest ruscker
   `TopologyManager.fast_start(routing_method="static")` with planned IPv4
   addresses and static routes applied via the node command agent.
 - Static analysis: Ruff check/format and mypy pass. Full suite:
-  2595 passed, 1 skipped, 18 deselected; coverage 91.27% (threshold 75%).
+  2602 passed, 1 skipped, 18 deselected; coverage 91.27% (threshold 75%).
 - Not verified automatically: TLS/mTLS, a remote daemon with a separate
   filesystem, and FRR-backed dynamic routing (no FRR `RoutingDaemon` exists
   yet). The image contains FRR but not BIRD, so `dynamic-ospf`/`dynamic-isis`
