@@ -27,7 +27,7 @@ SatGoNetem bridges orbital mechanics and Linux network emulation. It computes sa
 **Backends and protocol**
 
 - [`docs/launchers.md`](docs/launchers.md) — `NetworkLauncher` contract, GoNetEm and Ruscker backends, generated project format, QoS
-- [`docker/README.md`](docker/README.md) — FRR-based Ruscker node image, command agent, build/import script
+- [`ruscker/README.md`](ruscker/README.md) — FRR-based Ruscker node image, command agent, build/import script
 - [`docs/hil_manager.md`](docs/hil_manager.md) — Hardware-in-the-loop integration
 - [`docs/controller.md`](docs/controller.md) — Out-of-band controller/management plane
 - [`docs/proto.md`](docs/proto.md) — GoNetEm and Ruscker gRPC services, messages, and compatibility
@@ -129,7 +129,7 @@ sudo ./target/release/rusckerd --socket /run/ruscker/rusckerd.sock --root /var/l
 
 # 2. Build the FRR-based node rootfs and import it into rusckerd
 cd /path/to/satgonetem
-docker/build-ruscker-images.sh
+ruscker/build-ruscker-images.sh
 ```
 
 ```python
@@ -150,7 +150,7 @@ topology.fast_start(routing_method="static")
 
 The `rusckerd` host must provide `tc` and `ip` (rusckerd shells out to `tc`
 for link impairment). The custom image includes FRR and the SatGoNetEm command
-agent; see [`docker/README.md`](docker/README.md) for the capability workaround,
+agent; see [`ruscker/README.md`](ruscker/README.md) for the capability workaround,
 package list, and limitations. Ruscker has no project namespace, so node names are
 prefixed with a project-derived hash.
 

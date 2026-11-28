@@ -39,7 +39,7 @@ impairment), `ruscker_runtime.py` (container handle and command transport), and
 `ruscker_teardown.py` (close/force-close).
 
 Ruscker v0.4.0's `Exec` profile drops `CAP_NET_ADMIN`, so the image in
-[`docker/`](../../docker/README.md) runs `sgn-agent` as PID 1 and `sgn-exec` as
+[`ruscker/`](../../ruscker/README.md) runs `sgn-agent` as PID 1 and `sgn-exec` as
 the gRPC-exec'd client; commands still travel through `NodeService.Exec`.
 GoNetEm remains the default backend.
 

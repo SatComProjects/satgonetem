@@ -3,7 +3,7 @@
 # Ruscker imports a rootfs tarball (or pulls an OCI image); it does not use a
 # Docker daemon at runtime. This Dockerfile only assembles that rootfs:
 #
-#   docker/build-ruscker-images.sh builds this image, exports its rootfs, and
+#   ruscker/build-ruscker-images.sh builds this image, exports its rootfs, and
 #   imports it into rusckerd as `satgonetem-ruscker:latest`.
 #
 # FRR is the routing suite. SatGoNetEm's current dynamic routing daemons are

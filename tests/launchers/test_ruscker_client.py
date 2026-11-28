@@ -98,7 +98,7 @@ def test_verify_images_fails_with_actionable_message():
     connection = FakeRusckerConnection(image=FakeRusckerImageService(images=[]))
     client = _Client(connection)
 
-    with pytest.raises(RuntimeError, match="docker/build-ruscker-images.sh"):
+    with pytest.raises(RuntimeError, match="ruscker/build-ruscker-images.sh"):
         client._verify_images([SimpleNamespace(image="")])
 
 

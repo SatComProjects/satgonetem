@@ -48,12 +48,12 @@ shells out to `tc` for `LinkService.UpdateLink`). The image installs
 
 ```bash
 # Build the rootfs, export it, and import it as satgonetem-ruscker:latest
-docker/build-ruscker-images.sh
+ruscker/build-ruscker-images.sh
 
 # Custom image reference / endpoint
 IMAGE=satgonetem-ruscker:v1 \
 RUSCKER_ENDPOINT=unix:///tmp/rusckerd.sock \
-  docker/build-ruscker-images.sh
+  ruscker/build-ruscker-images.sh
 ```
 
 Run the script on the same host as `rusckerd`: the daemon reads the exported
@@ -63,7 +63,7 @@ tarball copied to the daemon host first.
 The script performs:
 
 ```bash
-docker build -t satgonetem-ruscker:latest docker/
+docker build -t satgonetem-ruscker:latest ruscker/
 cid=$(docker create satgonetem-ruscker:latest)
 docker export "$cid" -o /tmp/satgonetem-ruscker.tar
 docker rm "$cid"

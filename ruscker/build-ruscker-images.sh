@@ -2,9 +2,9 @@
 # Build the SatGoNetEm node image and import its rootfs into rusckerd.
 #
 # Usage:
-#   docker/build-ruscker-images.sh
+#   ruscker/build-ruscker-images.sh
 #   IMAGE=satgonetem-ruscker:latest RUSCKER_ENDPOINT=unix:///run/ruscker/rusckerd.sock \
-#       docker/build-ruscker-images.sh
+#       ruscker/build-ruscker-images.sh
 #
 # The ruscker CLI must be installed and able to reach the daemon; the daemon
 # must run as root with overlayfs, netlink, and cgroup v2 support (see the

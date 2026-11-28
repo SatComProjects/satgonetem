@@ -5,7 +5,7 @@ Prerequisites (hard failure, never a silent skip):
 - a privileged ``rusckerd`` (ruscker v0.4.0) reachable at ``RUSCKER_ENDPOINT``
   (default ``unix:///run/ruscker/rusckerd.sock``);
 - the ``satgonetem-ruscker:latest`` image imported into it
-  (``docker/build-ruscker-images.sh``);
+  (``ruscker/build-ruscker-images.sh``);
 - the daemon host has ``tc`` and ``ip`` on ``PATH`` for netem impairment.
 
 Run with::
@@ -33,7 +33,7 @@ pytestmark = pytest.mark.integration
 _DEFAULT_ENDPOINT = "unix:///run/ruscker/rusckerd.sock"
 _DEFAULT_IMAGE = "satgonetem-ruscker:latest"
 _BUILD_HINT = (
-    "Build and import the image with docker/build-ruscker-images.sh, then "
+    "Build and import the image with ruscker/build-ruscker-images.sh, then "
     "set RUSCKER_IMAGE if you used a different tag."
 )
 

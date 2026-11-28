@@ -80,7 +80,7 @@ def test_exec_reports_missing_agent_client():
     )
     runtime = _runtime(service)
 
-    with pytest.raises(RuntimeError, match="docker/Dockerfile"):
+    with pytest.raises(RuntimeError, match="ruscker/Dockerfile"):
         runtime.exec(runtime.get("Sat0"), ["true"])
 
 

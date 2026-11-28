@@ -50,7 +50,7 @@ Run on Linux from the repository root with the locked environment:
   Docker daemon are still global state.
 - For `test_ruscker_backend.py`, a privileged `rusckerd` (ruscker v0.4.0) and
   the FRR-based `satgonetem-ruscker:latest` image. Build/import it with
-  [`docker/build-ruscker-images.sh`](../docker/build-ruscker-images.sh), then:
+  [`ruscker/build-ruscker-images.sh`](../ruscker/build-ruscker-images.sh), then:
 
   ```bash
   RUSCKER_ENDPOINT=unix:///run/ruscker/rusckerd.sock \

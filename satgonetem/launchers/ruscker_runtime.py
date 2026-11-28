@@ -140,7 +140,7 @@ class RusckerContainerRuntime:
         if response.exit_code == 127 and b"exec failed" in stderr:
             raise RuntimeError(
                 f"Ruscker: node {container.name} has no {self._agent_client!r}; "
-                "use an image built from docker/Dockerfile"
+                "use an image built from ruscker/Dockerfile"
             )
         output = stdout + b"\n" + stderr if stdout and stderr else stdout or stderr
         return int(response.exit_code), output

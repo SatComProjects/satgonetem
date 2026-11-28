@@ -96,7 +96,7 @@ def test_start_containers_rejects_controller_switch():
 def test_start_containers_missing_image_raises_actionable_error():
     context = _Context(images=[])
 
-    with pytest.raises(RuntimeError, match="docker/build-ruscker-images.sh"):
+    with pytest.raises(RuntimeError, match="ruscker/build-ruscker-images.sh"):
         context.launcher.start_containers(context.nodes)
 
 
@@ -115,7 +115,7 @@ def test_start_containers_cleans_up_when_agent_is_missing():
     context = _Context()
     context.node_service.agent_missing = True
 
-    with pytest.raises(RuntimeError, match="command agent|docker/Dockerfile"):
+    with pytest.raises(RuntimeError, match="command agent|ruscker/Dockerfile"):
         context.launcher.start_containers(context.nodes)
 
     assert set(context.node_service.removed) == {"node-0", "node-1"}

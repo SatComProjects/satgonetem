@@ -95,14 +95,15 @@ behaviour.
 
 ### Images
 
-- `docker/` MUST contain a Dockerfile that builds a Ruscker-importable rootfs
+- `ruscker/` MUST contain a build recipe (`Dockerfile`) that assembles a
+  Ruscker-importable rootfs
   with **FRR** (not BIRD) and the tools SatGoNetEm shells out to: `iproute2`,
   `iputils-ping`, `iperf3`, `iperf`, `hping3`, `tcpdump`, `procps`, `kmod`,
   `net-tools`, `ethtool`, `traceroute`, `python3`, `bash`, and `coreutils`.
 - It MUST install the node-side agent and client used to transport privileged
   commands.
-- `docker/build-ruscker-images.sh` MUST build the Docker image, export its
-  rootfs, and import it into `rusckerd` through the `ruscker` CLI, accepting
+- `ruscker/build-ruscker-images.sh` MUST assemble the rootfs with Docker,
+  export it, and import it into `rusckerd` through the `ruscker` CLI, accepting
   `IMAGE` and `RUSCKER_ENDPOINT` overrides. It must run on the daemon host
   because the daemon reads the exported tarball from its own filesystem.
 - The daemon host MUST provide `tc` and `ip`: ruscker v0.4.0 shells out to
@@ -165,7 +166,7 @@ uv run --frozen --extra dev ruff format --check satgonetem tests
 uv run --frozen --extra dev mypy
 uv run --frozen --extra dev pytest -q
 uv run --frozen --extra dev pytest -q --cov=satgonetem --cov-fail-under=75
-docker build -f docker/Dockerfile -t satgonetem-ruscker:latest docker
+docker build -f ruscker/Dockerfile -t satgonetem-ruscker:latest ruscker
 ```
 
 ## Implementation record (2026-11-28)

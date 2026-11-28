@@ -396,7 +396,7 @@ in `wire_links`, matching the launcher contract.
 Ruscker v0.4.0 runs `Exec` processes with a fixed capability profile that does
 **not** include `CAP_NET_ADMIN`. SatGoNetEm configures addresses, routes,
 qdiscs, routing daemons, and traffic tools inside each node, so the image in
-[`docker/`](../docker/README.md) ships two helpers:
+[`ruscker/`](../ruscker/README.md) ships two helpers:
 
 - `sgn-agent` runs as the node PID 1 (created with `cap_add=["NET_ADMIN"]`)
   and executes commands on a Unix socket;
@@ -423,10 +423,10 @@ representable and are documented limitations, not silently applied.
 ### Images and routing limitation
 
 Build and import the image into `rusckerd` with
-[`docker/build-ruscker-images.sh`](../docker/build-ruscker-images.sh):
+[`ruscker/build-ruscker-images.sh`](../ruscker/build-ruscker-images.sh):
 
 ```bash
-docker/build-ruscker-images.sh
+ruscker/build-ruscker-images.sh
 ```
 
 The image contains **FRR**, not BIRD. SatGoNetEm's `dynamic-ospf` and
@@ -449,7 +449,7 @@ cleanup.
 | Symptom | Cause / action |
 |---|---|
 | `cannot connect to unix://...` | `rusckerd` is not running or the endpoint is wrong |
-| `missing Ruscker image(s) ...` | Run `docker/build-ruscker-images.sh` or `ruscker image pull <ref>` |
+| `missing Ruscker image(s) ...` | Run `ruscker/build-ruscker-images.sh` or `ruscker image pull <ref>` |
 | `command agent did not become ready` | The image lacks `sgn-agent`/`sgn-exec` or `/run` is not writable |
 | `RusckerLauncher does not support the controller/OVS switch` | Call `start_gonetem(controller=False)` with this backend |
 | `CreateLink` fails with `FAILED_PRECONDITION` | A node is not running, or an interface name is already in use |

@@ -161,6 +161,6 @@ class RusckerClientMixin:
                 "RusckerLauncher: missing Ruscker image(s) "
                 + ", ".join(missing)
                 + f" on {self._server_address}. Build and import the custom "
-                "images with docker/build-ruscker-images.sh (or 'ruscker image "
+                "images with ruscker/build-ruscker-images.sh (or 'ruscker image "
                 "pull <ref>')."
             )
