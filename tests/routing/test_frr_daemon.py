@@ -1,17 +1,19 @@
-"""Contract tests for the shared Bird routing lifecycle."""
+"""Contract tests for the shared FRR routing lifecycle."""
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
-from satgonetem.routing.bird_daemon import BirdRoutingDaemon
+from satgonetem.routing.frr_daemon import FRRRoutingDaemon
 from tests.support import DummyTopology
 
 pytestmark = pytest.mark.unit
 
 
-class _DummyBird(BirdRoutingDaemon):
-    protocol_name = "DummyBird"
+class _DummyFRR(FRRRoutingDaemon):
+    protocol_name = "DummyFRR"
 
     def __init__(self, topology, *, fail=(), valid=True):
         super().__init__(topology)
@@ -43,7 +45,7 @@ def _topology() -> DummyTopology:
 
 def test_init_runs_every_node_and_reports_success():
     topology = _topology()
-    daemon = _DummyBird(topology)
+    daemon = _DummyFRR(topology)
 
     assert daemon.init(max_workers=2) is True
     assert sorted(daemon.initialized) == ["Gnd0", "Sat0"]
@@ -52,7 +54,7 @@ def test_init_runs_every_node_and_reports_success():
 
 def test_init_returns_false_when_validation_fails():
     topology = _topology()
-    daemon = _DummyBird(topology, valid=False)
+    daemon = _DummyFRR(topology, valid=False)
 
     assert daemon.init() is False
     assert daemon.initialized == []
@@ -60,7 +62,7 @@ def test_init_returns_false_when_validation_fails():
 
 def test_init_returns_false_when_a_node_fails():
     topology = _topology()
-    daemon = _DummyBird(topology, fail={"Sat0"})
+    daemon = _DummyFRR(topology, fail={"Sat0"})
 
     assert daemon.init() is False
     assert daemon.initialized == ["Gnd0"]
@@ -69,7 +71,7 @@ def test_init_returns_false_when_a_node_fails():
 def test_update_requires_active_topology():
     topology = _topology()
     topology.status = False
-    daemon = _DummyBird(topology)
+    daemon = _DummyFRR(topology)
 
     daemon.update([], max_workers=1)
 
@@ -78,7 +80,7 @@ def test_update_requires_active_topology():
 
 def test_update_reinitializes_affected_nodes_once():
     topology = _topology()
-    daemon = _DummyBird(topology)
+    daemon = _DummyFRR(topology)
     sat = topology.satellites[0]
     gnd = topology.ground_stations[0]
     link1 = type("Link", (), {"source": sat, "target": gnd})()
@@ -90,10 +92,8 @@ def test_update_reinitializes_affected_nodes_once():
 
 
 def test_update_logs_and_continues_after_node_failure(caplog):
-    import logging
-
     topology = _topology()
-    daemon = _DummyBird(topology, fail={"Sat0"})
+    daemon = _DummyFRR(topology, fail={"Sat0"})
     sat = topology.satellites[0]
     gnd = topology.ground_stations[0]
     link = type("Link", (), {"source": sat, "target": gnd})()
@@ -101,13 +101,13 @@ def test_update_logs_and_continues_after_node_failure(caplog):
     with caplog.at_level(logging.ERROR):
         daemon.update([link])
 
-    assert "DummyBird update failed on Sat0" in caplog.text
+    assert "DummyFRR update failed on Sat0" in caplog.text
     assert daemon.initialized == ["Gnd0"]
 
 
 def test_remove_single_node_stops_only_that_node():
     topology = _topology()
-    daemon = _DummyBird(topology)
+    daemon = _DummyFRR(topology)
     node = topology.satellites[0]
 
     daemon.remove(node=node)
@@ -117,7 +117,7 @@ def test_remove_single_node_stops_only_that_node():
 
 def test_remove_all_nodes_stops_every_node():
     topology = _topology()
-    daemon = _DummyBird(topology)
+    daemon = _DummyFRR(topology)
 
     daemon.remove(max_workers=2)
 

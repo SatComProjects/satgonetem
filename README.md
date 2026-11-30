@@ -308,14 +308,14 @@ config = NetworkConfig(
 | Method | Class | Description |
 |--------|-------|-------------|
 | `static` | StaticRoutingDaemon | Dijkstra over NetworkX graph, `ip route` applied per node |
-| `dynamic-ospf` | OSPFDaemon | Bird2 daemon, per-node config templated via Jinja2 |
-| `dynamic-isis` | ISISBirdSRDaemon | Bird2 IS-IS with SR-MPLS; needs a Bird build with IS-IS/MPLS |
+| `dynamic-ospf` | OSPFDaemon | FRR OSPF v2 daemon, integrated `/etc/frr/frr.conf` per node |
+| `dynamic-isis` | ISISSRDaemon | FRR IS-IS with Segment Routing MPLS (`isisd`, `bfdd`, `zebra`) |
 | `sr-mpls` | SRMPLSDaemon | Segment Routing with MPLS labels |
 
-`dynamic-isis` requires a Bird build with the IS-IS and MPLS protocols. The
-shipped `jariassuarez/sgnt:satellite` and `:ground-station` images ship stock
-Bird 2.x, which has neither; the daemon now fails fast with an actionable
-error instead of writing an unusable configuration.
+Both `dynamic-ospf` and `dynamic-isis` run on FRR inside the satellite and
+ground station Docker images (`jariassuarez/sgnt:satellite` and
+`jariassuarez/sgnt:ground-station`), which can be built locally from `docker/`
+using `make` (see [docker/README.md](docker/README.md)).
 
 Custom routing daemons can be registered before initialization:
 
@@ -477,8 +477,8 @@ Known follow-ups and intentional exceptions are tracked here and in
 2. Tag the release commit and push the tag:
 
    ```bash
-   git tag -a v0.3.3 -m "SatGoNetem 0.3.3"
-   git push origin v0.3.3
+   git tag -a v0.4.0 -m "SatGoNetem 0.4.0"
+   git push origin v0.4.0
    ```
 
 3. `release.yml` verifies that the tag matches `pyproject.toml`, builds `dist/`,
@@ -486,7 +486,7 @@ Known follow-ups and intentional exceptions are tracked here and in
 4. Install a release directly from GitHub:
 
    ```bash
-   pip install "satgonetem @ git+https://github.com/SatComProjects/satgonetem@v0.3.3"
+   pip install "satgonetem @ git+https://github.com/SatComProjects/satgonetem@v0.4.0"
    ```
 
 `release.yml` does not publish to PyPI. `pyproject.toml` depends on

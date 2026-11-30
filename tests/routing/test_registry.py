@@ -9,7 +9,7 @@ import networkx as nx
 import pytest
 
 from satgonetem.routing import (
-    ISISBirdSRDaemon,
+    ISISSRDaemon,
     OSPFDaemon,
     RoutingContext,
     RoutingDaemon,
@@ -90,7 +90,7 @@ def test_builtin_classes_satisfy_the_daemon_contract():
     for daemon_class in (
         StaticRoutingDaemon,
         OSPFDaemon,
-        ISISBirdSRDaemon,
+        ISISSRDaemon,
         SRMPLSDaemon,
     ):
         assert issubclass(daemon_class, RoutingDaemon)

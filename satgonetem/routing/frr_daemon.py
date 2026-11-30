@@ -1,7 +1,7 @@
-"""Shared Bird lifecycle for OSPF and IS-IS daemons.
+"""Shared FRR lifecycle for OSPF and IS-IS daemons.
 
 The daemons differ in their configuration builders and MPLS preparation, not
-in how they start/stop/reload Bird across the topology.
+in how they start, reload, and stop FRR across the topology.
 """
 
 from __future__ import annotations
@@ -11,17 +11,17 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import TYPE_CHECKING
 
 from satgonetem.routing.base_daemon import RoutingDaemon
-from satgonetem.routing.bird_service import stop_bird
+from satgonetem.routing.frr_service import stop_frr
 
 if TYPE_CHECKING:
     from satgonetem.models.link import Link
     from satgonetem.models.node import Node
 
 
-class BirdRoutingDaemon(RoutingDaemon):
-    """Base daemon for Bird-backed routing protocols."""
+class FRRRoutingDaemon(RoutingDaemon):
+    """Base daemon for FRR-backed routing protocols."""
 
-    protocol_name = "Bird"
+    protocol_name = "FRR"
 
     def _validate_nodes(self, nodes: list[Node]) -> bool:
         """Return False when the protocol cannot run on the selected image."""
@@ -87,10 +87,10 @@ class BirdRoutingDaemon(RoutingDaemon):
                 try:
                     future.result()
                 except Exception as exc:
-                    logging.error("Failed to stop Bird on %s: %s", node.name, exc)
+                    logging.error("Failed to stop FRR on %s: %s", node.name, exc)
 
     def _init_node(self, node: Node) -> None:
         raise NotImplementedError
 
     def _stop_node(self, node: Node) -> None:
-        stop_bird(node)
+        stop_frr(node)

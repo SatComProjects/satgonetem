@@ -13,7 +13,7 @@ TopologyManager
             |
             +-- StaticRoutingDaemon    ("static")
             +-- OSPFDaemon             ("dynamic-ospf")
-            +-- ISISBirdSRDaemon       ("dynamic-isis")
+            +-- ISISSRDaemon           ("dynamic-isis")
             +-- SRMPLSDaemon           ("sr-mpls")
             +-- <YourDaemon>           ("your-method-name")
 ```
@@ -41,8 +41,8 @@ Daemon lifecycle methods and the documented public APIs are unchanged.
 | Config name       | Daemon class          | Description                                     |
 |-------------------|-----------------------|-------------------------------------------------|
 | `static`          | `StaticRoutingDaemon` | Dijkstra shortest-path, applied via `ip route`  |
-| `dynamic-ospf`    | `OSPFDaemon`          | Bird2 OSPF, config written per node             |
-| `dynamic-isis`    | `ISISBirdSRDaemon`    | Bird2 IS-IS with SR-MPLS                        |
+| `dynamic-ospf`    | `OSPFDaemon`          | FRR OSPF v2, integrated config written per node |
+| `dynamic-isis`    | `ISISSRDaemon`        | FRR IS-IS with SR-MPLS                          |
 | `sr-mpls`         | `SRMPLSDaemon`        | Segment Routing with MPLS label stacks          |
 
 The active method is selected by `routing_method` in `config.yaml`, or by passing
