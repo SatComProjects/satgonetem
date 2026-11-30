@@ -46,8 +46,10 @@ class NetworkLifecycleMixin:
                 "A GoNetEm project is still retained from a failed stop; "
                 "call stop_gonetem() to retry before starting again."
             )
-        # A fresh start has no retained project to force-close.
+        # A fresh start has no retained project to force-close and must not
+        # inherit backend link-tracking state from an earlier session.
         self._pending_force_close = False
+        self._reset_backend_link_tracking()
 
         from satgonetem.launchers.registry import create_launcher
 
@@ -130,11 +132,23 @@ class NetworkLifecycleMixin:
                 )
             else:
                 self.launcher = None
+                self.project_id = None
+                self.client = None
+                self.request = None
                 self._pending_force_close = False
+                self._reset_backend_link_tracking()
+                self._clear_node_runtime_handles()
             self.set_status(False)
             self.set_gonetem_status(False)
             self.set_routing_initiated(False)
             raise
+
+        get_applied = getattr(self, "_link_backend_adds", None)
+        build_key = getattr(self, "_build_link_key", None)
+        if callable(get_applied) and callable(build_key):
+            applied = get_applied()
+            for lnk in (*launch_links, *hil_links):
+                applied.add(build_key(lnk.source, lnk.target))
 
         self.set_status(True)
         self.set_gonetem_status(True)
@@ -381,6 +395,8 @@ class NetworkLifecycleMixin:
             self.project_id = None
             self.client = None
             self.request = None
+            self._reset_backend_link_tracking()
+            self._clear_node_runtime_handles()
 
         if teardown_error is not None:
             raise teardown_error
@@ -452,6 +468,8 @@ class NetworkLifecycleMixin:
             self.client = None
             self.request = None
             self._pending_force_close = False
+            self._reset_backend_link_tracking()
+            self._clear_node_runtime_handles()
             self.set_status(False)
             self.set_gonetem_status(False)
             self.set_routing_initiated(False)
@@ -461,6 +479,24 @@ class NetworkLifecycleMixin:
             raise teardown_error
 
         return time.perf_counter() - tic
+
+    def _reset_backend_link_tracking(self) -> None:
+        """Clear per-session backend link tracking state."""
+        for attr in ("_backend_link_adds", "_failed_link_adds", "_failed_link_updates"):
+            state = getattr(self, attr, None)
+            if isinstance(state, set):
+                state.clear()
+        self._link_update_many_unavailable = False
+
+    def _clear_node_runtime_handles(self) -> None:
+        """Clear per-session container and gRPC handles from all nodes."""
+        nodes = list(getattr(self, "satellites", {}).values()) + list(
+            getattr(self, "ground_stations", {}).values()
+        )
+        for node in nodes:
+            for attr in ("container", "container_pid", "grpc_client", "project_id"):
+                if hasattr(node, attr):
+                    setattr(node, attr, None)
 
     def set_ip_addresses(
         self, satellites: bool = True, ground_stations: bool = True

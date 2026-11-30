@@ -42,6 +42,7 @@ Privileges required:
 """
 
 import ctypes
+import errno
 import logging
 import subprocess
 
@@ -51,6 +52,14 @@ from satgonetem.ports import CommandRunner, default_runner
 
 CLONE_NEWNET = 0x40000000
 HOST_NS_PATH = "/proc/1/ns/net"
+
+
+def _is_enodev(exc: Exception) -> bool:
+    """Return True if *exc* represents ENODEV (no such device)."""
+    return (
+        getattr(exc, "code", None) == errno.ENODEV
+        or getattr(exc, "errno", None) == errno.ENODEV
+    )
 
 
 class _NamespaceRestoreError(RuntimeError):
@@ -242,16 +251,20 @@ class HILManager:
     def _link_capacity_kbps(self, link) -> int:
         """Return the satellite-side capacity for a link in kbps.
 
-        Preference order matches the documented QoS model: peer1_capacity,
-        the link's capacity, then the configured ground-station default.
+        Preference order matches the documented QoS model: the satellite peer's
+        capacity (``peer2_capacity`` when the ground station is ``source``,
+        otherwise ``peer1_capacity``), then the other peer / link capacity,
+        then the configured ground-station default.
         """
-        p1 = self._positive_int(getattr(link, "peer1_capacity", 0))
-        if p1:
-            return p1
+        source_name = getattr(getattr(link, "source", None), "name", None)
+        sat_is_target = source_name in self._gnd_hardware_map
+        primary_attr = "peer2_capacity" if sat_is_target else "peer1_capacity"
+        secondary_attr = "peer1_capacity" if sat_is_target else "peer2_capacity"
 
-        capacity = self._positive_int(getattr(link, "capacity", 0))
-        if capacity:
-            return capacity
+        for attr in (primary_attr, secondary_attr, "capacity"):
+            cap = self._positive_int(getattr(link, attr, 0))
+            if cap:
+                return cap
 
         get_capacity = getattr(link, "get_capacity", None)
         if callable(get_capacity):
@@ -364,7 +377,10 @@ class HILManager:
         host_iface = f"hil{gnd_id}"
 
         libc = ctypes.CDLL("libc.so.6", use_errno=True)
-        saved_ns = open("/proc/self/ns/net", "rb")  # noqa: SIM115 - fd must stay open across namespaces
+        try:
+            saved_ns = open("/proc/thread-self/ns/net", "rb")  # noqa: SIM115 - fd must stay open across namespaces
+        except FileNotFoundError:
+            saved_ns = open("/proc/self/ns/net", "rb")  # noqa: SIM115 - fd must stay open across namespaces
         entered_satellite_ns = False
         restored_host_ns = False
         veth_created = False
@@ -392,11 +408,47 @@ class HILManager:
                     if "exist" not in str(exc).lower():
                         raise
                     # A previous rollback may have left the SAT-side veth
-                    # behind. Remove it and retry once; deleting the SAT side
-                    # also removes the kernel-created host peer.
-                    stale = ipr.link("get", ifname=sat_iface)
+                    # behind, or left only the host-side peer (hil{gnd_id}).
+                    # Remove whichever stale side exists and retry once.
+                    try:
+                        stale = ipr.link("get", ifname=sat_iface)
+                    except Exception as get_exc:
+                        if not _is_enodev(get_exc):
+                            raise
+                        stale = []
                     if stale:
                         ipr.link("del", index=stale[0]["index"])
+                    else:
+                        if libc.setns(saved_ns.fileno(), CLONE_NEWNET) != 0:
+                            logging.error(
+                                "HIL: failed to restore host network namespace "
+                                "for %s (pid %d)",
+                                sat_name,
+                                sat_pid,
+                            )
+                            raise _NamespaceRestoreError(
+                                "HIL: failed to restore host network namespace "
+                                f"for {sat_name} (pid {sat_pid})"
+                            ) from exc
+                        restored_host_ns = True
+                        with IPRoute() as host_ipr:
+                            try:
+                                host_stale = host_ipr.link("get", ifname=host_iface)
+                            except Exception as host_exc:
+                                if not _is_enodev(host_exc):
+                                    raise
+                                host_stale = []
+                            if host_stale:
+                                host_ipr.link("del", index=host_stale[0]["index"])
+                        with open(f"/proc/{sat_pid}/ns/net", "rb") as reenter_fd:
+                            if libc.setns(reenter_fd.fileno(), CLONE_NEWNET) != 0:
+                                logging.error(
+                                    "HIL: failed to re-enter namespace of %s (pid %d)",
+                                    sat_name,
+                                    sat_pid,
+                                )
+                                return False
+                            restored_host_ns = False
                     ipr.link(
                         "add",
                         ifname=sat_iface,
@@ -612,7 +664,12 @@ class HILManager:
 
         try:
             with IPRoute() as ipr:
-                br_links = ipr.link("get", ifname=br_name)
+                try:
+                    br_links = ipr.link("get", ifname=br_name)
+                except Exception as exc:
+                    if not _is_enodev(exc):
+                        raise
+                    br_links = []
                 if br_links:
                     ipr.link("del", index=br_links[0]["index"])
             logging.info("HIL: bridge %s torn down for %s", br_name, gnd_name)
@@ -861,6 +918,14 @@ class HILManager:
         Called by TopologyManager during project teardown, before the launcher
         removes satellite containers. Deleting bridges releases hardware
         interfaces cleanly. Container removal cascades to veth peer deletion.
+
+        Raises:
+            RuntimeError: If one or more bridges failed to tear down.
         """
+        failed: list[str] = []
         for gnd_name in list(self._hil_bridges.keys()):
-            self._teardown_bridge(gnd_name)
+            if self._teardown_bridge(gnd_name) is False:
+                failed.append(gnd_name)
+        if failed:
+            names = ", ".join(failed)
+            raise RuntimeError(f"HIL: failed to tear down bridge(s) for: {names}")

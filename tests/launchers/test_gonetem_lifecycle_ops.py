@@ -563,6 +563,53 @@ def test_update_links_wraps_generic_failure_with_chunk_size():
     assert excinfo.value.__cause__ is cause
 
 
+def test_update_links_reports_server_error_when_status_not_ok_and_results_short():
+    launcher = _new_launcher()
+    launcher._client = MagicMock()
+    launcher._request = netem_pb2.ProjectRequest(id="prj-1")
+    launcher._client.LinkUpdateMany.return_value = netem_pb2.LinkUpdateManyResponse(
+        status=netem_pb2.Status(
+            code=netem_pb2.StatusCode.ERROR, error="project stopped"
+        )
+    )
+
+    with pytest.raises(RuntimeError, match="project stopped"):
+        launcher.update_links([_link(), _link()])
+
+
+def test_update_links_preserves_non_ok_status_across_chunks():
+    from satgonetem.launchers.gonetem_launcher import LINK_UPDATE_CHUNK_SIZE
+
+    launcher = _new_launcher()
+    launcher._client = MagicMock()
+    launcher._request = netem_pb2.ProjectRequest(id="prj-1")
+    links = [_link() for _ in range(LINK_UPDATE_CHUNK_SIZE + 1)]
+
+    chunk1_resp = netem_pb2.LinkUpdateManyResponse(
+        status=netem_pb2.Status(
+            code=netem_pb2.StatusCode.ERROR, error="partial failure"
+        ),
+        updated=LINK_UPDATE_CHUNK_SIZE - 1,
+    )
+    for _ in range(LINK_UPDATE_CHUNK_SIZE):
+        chunk1_resp.results.add(status=netem_pb2.Status(code=netem_pb2.OK))
+
+    chunk2_resp = netem_pb2.LinkUpdateManyResponse(
+        status=netem_pb2.Status(code=netem_pb2.OK),
+        updated=1,
+    )
+    chunk2_resp.results.add(status=netem_pb2.Status(code=netem_pb2.OK))
+
+    launcher._client.LinkUpdateMany.side_effect = [chunk1_resp, chunk2_resp]
+
+    merged = launcher.update_links(links)
+
+    assert merged.status.code == netem_pb2.StatusCode.ERROR
+    assert merged.status.error == "partial failure"
+    assert len(merged.results) == len(links)
+    assert merged.updated == LINK_UPDATE_CHUNK_SIZE
+
+
 def test_start_containers_deletes_project_file_on_failure(grpc_client, tmp_path):
     project_file = tmp_path / "project.gnet"
     project_file.write_bytes(b"project")
@@ -635,3 +682,25 @@ def test_start_containers_accepts_a_complete_stream_with_no_counts(
     launcher, _connection, _factory = _start_launcher(tmp_path, grpc_client)
 
     assert launcher.start_containers([]) == (0.0, 0.0)
+
+
+def test_close_project_clears_request_only_on_success(grpc_client, tmp_path):
+    grpc_client.TopologyRun.return_value = []
+    launcher, _connection, _factory = _start_launcher(tmp_path, grpc_client)
+    launcher.start_containers([])
+
+    # Failure case: retains _request so force_close_project() can still clean up
+    grpc_client.ProjectClose.side_effect = RuntimeError("close boom")
+    with pytest.raises(RuntimeError, match="close boom"):
+        launcher.close_project()
+    assert launcher._request is not None
+
+    # Success case: clears _request so subsequent force_close_project() is a no-op
+    grpc_client.ProjectClose.side_effect = None
+    grpc_client.ProjectClose.return_value = [
+        netem_pb2.ProjectCloseMsg(code=netem_pb2.ProjectCloseMsg.NODE_COUNT, total=1),
+        netem_pb2.ProjectCloseMsg(code=netem_pb2.ProjectCloseMsg.NODE_CLOSE, total=1),
+    ]
+    launcher._client = grpc_client
+    launcher.close_project()
+    assert launcher._request is None
