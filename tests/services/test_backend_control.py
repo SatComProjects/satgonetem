@@ -554,37 +554,11 @@ def test_set_link_impairment_requires_at_least_one_field():
     assert link.to_update is False
 
 
-def test_set_link_impairment_requires_some_update_capability():
+def test_set_link_impairment_requires_update_links_capability():
     link, _source_interface, _target_interface = _link_with_interfaces()
     host = _ControlHost(SimpleNamespace())
 
-    with pytest.raises(RuntimeError, match="update_link"):
+    with pytest.raises(RuntimeError, match="update_links"):
         host.set_link_impairment(link, loss_percent=1.0)
 
-    assert link.to_update is True
-
-
-def test_set_link_impairment_falls_back_to_single_update_link():
-    link, _source_interface, _target_interface = _link_with_interfaces()
-    launcher = SimpleNamespace(update_link=MagicMock())
-    host = _ControlHost(launcher)
-
-    host.set_link_impairment(link, loss_percent=2.5)
-
-    launcher.update_link.assert_called_once_with(link)
-    assert link.loss == 2.5
-    assert link.to_update is False
-
-
-def test_set_link_impairment_fallback_keeps_pending_flag_on_failure():
-    link, _source_interface, _target_interface = _link_with_interfaces()
-    launcher = SimpleNamespace(
-        update_link=MagicMock(side_effect=RuntimeError("qdisc refused"))
-    )
-    host = _ControlHost(launcher)
-
-    with pytest.raises(RuntimeError, match="qdisc refused"):
-        host.set_link_impairment(link, jitter_ms=4)
-
-    assert link.jitter == 4
     assert link.to_update is True

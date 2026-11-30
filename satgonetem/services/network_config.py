@@ -49,11 +49,8 @@ class NetworkConfig:
         protocol: Network-layer protocol string (e.g. "ipv4").
         routing: Default routing method (e.g. "static", "dynamic-ospf").
         satellite_image: Docker image tag used for satellite containers.
-        network_launcher: Launcher backend identifier ("GONETEM" or "RUSCKER").
-        gonetem_server: Address of the GoNetEm gRPC server.
-        ruscker_endpoint: gRPC endpoint of rusckerd (unix:///path or http(s)://).
-        ruscker_image: Local Ruscker image used for nodes without an explicit
-            ``node.image``.
+        network_launcher: Launcher backend identifier (e.g. "GONETEM").
+        gonetem_server: Address of the GoNetem gRPC server.
         controller_veth_host: Host-side veth interface name for the controller link.
         controller_veth_peer: Container-side veth interface name for the controller link.
         controller_host_ip: IPv4 address assigned to the host side of the controller veth.
@@ -91,8 +88,6 @@ class NetworkConfig:
     satellite_image: str = "jariassuarez/sgnt:satellite"
     network_launcher: str = "GONETEM"
     gonetem_server: str = "localhost:10110"
-    ruscker_endpoint: str = "unix:///run/ruscker/rusckerd.sock"
-    ruscker_image: str = "satgonetem-ruscker:latest"
     use_budget: bool = False
 
     # Data-plane IPv4 addressing.  The defaults tile 10.0.0.0/8:
@@ -168,13 +163,6 @@ class NetworkConfig:
                 raise ValueError(
                     f"NetworkConfig.{name} must be a positive integer, got {value}"
                 )
-
-        for name in ("ruscker_endpoint", "ruscker_image"):
-            value = getattr(self, name)
-            if not isinstance(value, str):
-                raise TypeError(f"NetworkConfig.{name} must be a string, got {value!r}")
-            if not value.strip():
-                raise ValueError(f"NetworkConfig.{name} must not be empty")
 
         loss = self.link_loss_percent
         if isinstance(loss, bool) or not isinstance(loss, (int, float)):

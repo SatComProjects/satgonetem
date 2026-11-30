@@ -26,11 +26,10 @@ SatGoNetem bridges orbital mechanics and Linux network emulation. It computes sa
 
 **Backends and protocol**
 
-- [`docs/launchers.md`](docs/launchers.md) — `NetworkLauncher` contract, GoNetEm and Ruscker backends, generated project format, QoS
-- [`ruscker/README.md`](ruscker/README.md) — FRR-based Ruscker node image, command agent, build/import script
+- [`docs/launchers.md`](docs/launchers.md) — `NetworkLauncher` contract, GoNetEm backend, generated project format, QoS
 - [`docs/hil_manager.md`](docs/hil_manager.md) — Hardware-in-the-loop integration
 - [`docs/controller.md`](docs/controller.md) — Out-of-band controller/management plane
-- [`docs/proto.md`](docs/proto.md) — GoNetEm and Ruscker gRPC services, messages, and compatibility
+- [`docs/proto.md`](docs/proto.md) — GoNetEm gRPC service, messages, and compatibility
 
 **Networking and measurement**
 
@@ -114,45 +113,6 @@ gonetem-console pull
 `make install-*` builds `gonetem-server` and `gonetem-console`, installs them under `/usr/local/bin`, installs the default configuration at `/etc/gonetem/config.yaml` (including the `jariassuarez/sgnt` satellite and ground-station images), and starts `gonetem.service`. `gonetem-console pull` fetches every Docker image that configuration references.
 
 The server listens on `localhost:10110` by default, which matches the `gonetem_server` default in `NetworkConfig`. `TopologyManager.start_gonetem()` constructs the GoNetEm launcher automatically; `network_launcher="GONETEM"` is recorded in `NetworkConfig` and serialized with the project. See [`docs/launchers.md`](docs/launchers.md) for the launcher contract and lifecycle.
-
-### Ruscker (alternative backend)
-
-Ruscker is an opt-in alternative to GoNetEm. The launcher talks directly to a
-`rusckerd` daemon over the ruscker v0.4.0 gRPC API and never replaces GoNetEm
-implicitly.
-
-```bash
-# 1. Build/install ruscker v0.4.0 and start the privileged daemon
-git clone https://github.com/jariassuarez/ruscker
-cd ruscker && cargo build --release
-sudo ./target/release/rusckerd --socket /run/ruscker/rusckerd.sock --root /var/lib/ruscker
-
-# 2. Build the FRR-based node rootfs and import it into rusckerd
-cd /path/to/satgonetem
-ruscker/build-ruscker-images.sh
-```
-
-```python
-from satgonetem.services.network_config import NetworkConfig
-from satgonetem.services.topology_satcom import TopologyManager
-
-config = NetworkConfig(
-    network_launcher="RUSCKER",
-    ruscker_endpoint="unix:///run/ruscker/rusckerd.sock",
-    ruscker_image="satgonetem-ruscker:latest",
-    routing="static",  # dynamic-ospf/dynamic-isis require BIRD, not FRR
-)
-topology = TopologyManager.from_file(
-    "topology_files/iridium_topology.json", network_config=config
-)
-topology.fast_start(routing_method="static")
-```
-
-The `rusckerd` host must provide `tc` and `ip` (rusckerd shells out to `tc`
-for link impairment). The custom image includes FRR and the SatGoNetEm command
-agent; see [`ruscker/README.md`](ruscker/README.md) for the capability workaround,
-package list, and limitations. Ruscker has no project namespace, so node names are
-prefixed with a project-derived hash.
 
 ## Quick Start
 
@@ -402,10 +362,8 @@ Key parameters on `TopologyManager`:
 | `link_loss_percent` | 0.0 | Default packet loss percentage for new links |
 | `link_jitter_ms` | 0 | Default netem jitter for new links, in milliseconds |
 | `satellite_image` | `"jariassuarez/sgnt:satellite"` | Docker image used for satellite containers |
-| `network_launcher` | `"GONETEM"` | Launcher backend: `"GONETEM"` (default) or `"RUSCKER"` |
+| `network_launcher` | `"GONETEM"` | Recorded launcher backend identifier; GoNetEm is the implemented backend |
 | `gonetem_server` | `"localhost:10110"` | GoNetEm gRPC server address |
-| `ruscker_endpoint` | `"unix:///run/ruscker/rusckerd.sock"` | Ruscker gRPC endpoint (`unix:///path` or `http(s)://host:port`) |
-| `ruscker_image` | `"satgonetem-ruscker:latest"` | Default Ruscker node image when `node.image` is empty |
 | `use_budget` | `False` | Compute ground-station link capacity from the link budget |
 | `ground_station_pool` | `10.0.0.0/10` | Pool subdivided into ground-station `/20` blocks |
 | `satellite_pool` | `10.128.0.0/9` | Pool subdivided into satellite blocks |

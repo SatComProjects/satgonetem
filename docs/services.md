@@ -75,10 +75,8 @@ topology = TopologyManager.from_file("topology_files/iridium_topology.json")
 | `protocol` | `"ipv4"` | Network-layer protocol label |
 | `routing` | `"static"` | Default routing method |
 | `satellite_image` | `"jariassuarez/sgnt:satellite"` | Satellite container image |
-| `network_launcher` | `"GONETEM"` | Backend name resolved through the launcher registry (`"GONETEM"` or `"RUSCKER"`); see [Network Launchers](launchers.md) |
+| `network_launcher` | `"GONETEM"` | Backend name resolved through the launcher registry; see [Network Launchers](launchers.md) |
 | `gonetem_server` | `"localhost:10110"` | GoNetEm gRPC endpoint |
-| `ruscker_endpoint` | `"unix:///run/ruscker/rusckerd.sock"` | Ruscker gRPC endpoint (`unix:///path` or `http(s)://host:port`) |
-| `ruscker_image` | `"satgonetem-ruscker:latest"` | Default Ruscker node image |
 | `use_budget` | `False` | Enable link-budget capacity computation for ground-station links |
 
 ### Link capacities and queues
@@ -144,9 +142,7 @@ See [Controller Plane](controller.md) for the full workflow.
 
 > **Launcher selection:** `start_gonetem()` resolves `network_launcher`
 > through `satgonetem.launchers.registry.create_launcher`. Register a custom
-> backend with `register_launcher()` before starting; `GONETEM` is the default
-> and `RUSCKER` is the built-in alternative. `resolve_server_address()` maps
-> the selected backend to `gonetem_server` or `ruscker_endpoint`.
+> backend with `register_launcher()` before starting; `GONETEM` is the default.
 > See [Network Launchers](launchers.md).
 
 ## Constructors and persistence
@@ -620,7 +616,7 @@ capability.
 | `capture_interface(node_name, interface, output=None)` | Capture bytes, atomically write optional output |
 | `get_backend_status()` | JSON-serializable node/interface status |
 | `save_snapshot(path)` | Atomic project archive snapshot |
-| `set_link_impairment(link, loss_percent=None, jitter_ms=None)` | Update loss/jitter and push a verified link update (batch when available, single-link fallback) |
+| `set_link_impairment(link, loss_percent=None, jitter_ms=None)` | Update loss/jitter and push a verified link update |
 
 `restart_node`, `stop_all_nodes`, `start_all_nodes`, `set_interface_state`,
 `set_link_state` and `set_link_impairment` serialize their state/backend
