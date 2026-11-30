@@ -1,11 +1,21 @@
-"""Tests for OSPFDaemon and its Bird config helpers."""
+"""Tests for OSPFDaemon and its FRR config helpers."""
 
+from __future__ import annotations
+
+import base64
+import logging
+import re
 from unittest.mock import MagicMock
 
 import pytest
 
 from satgonetem.models.interface import Interface
 from satgonetem.models.node import Node
+from satgonetem.routing.frr_service import (
+    FRR_CONFIG_PATH,
+    FRR_INIT_SCRIPT,
+    FRR_RELOAD_SCRIPT,
+)
 from satgonetem.routing.ospf_daemon import (
     OSPF_AREA,
     OSPF_DEAD_COUNT,
@@ -15,6 +25,8 @@ from satgonetem.routing.ospf_daemon import (
     _assign_ips,
     _build_ospf_config,
 )
+
+pytestmark = pytest.mark.unit
 
 
 def make_node(name: str, loopback_ip: str = "10.0.0.1") -> Node:
@@ -102,8 +114,6 @@ class TestOSPFDaemonUpdate:
     """Tests for OSPFDaemon.update()."""
 
     def test_skips_when_topology_inactive(self, daemon, topology, caplog):
-        import logging
-
         topology.status = False
         link = MagicMock()
 
@@ -149,14 +159,14 @@ class TestOSPFDaemonUpdate:
 class TestOSPFDaemonRemove:
     """Tests for OSPFDaemon.remove()."""
 
-    def test_stops_bird_on_single_node(self, daemon):
+    def test_stops_frr_on_single_node(self, daemon):
         node = make_node("Sat0")
         daemon.remove(node=node)
         node.execute_command.assert_called_once_with(
-            "birdc -s /run/bird/bird.ctl down 2>/dev/null || true"
+            f"{FRR_INIT_SCRIPT} stop 2>/dev/null || true"
         )
 
-    def test_stops_bird_on_all_nodes_when_no_node_given(self, daemon, topology):
+    def test_stops_frr_on_all_nodes_when_no_node_given(self, daemon, topology):
         sat = make_node("Sat0")
         gs = make_node("Gnd0", loopback_ip="10.0.1.1")
         topology.get_satellites.return_value = [sat]
@@ -165,15 +175,13 @@ class TestOSPFDaemonRemove:
         daemon.remove()
 
         sat.execute_command.assert_called_once_with(
-            "birdc -s /run/bird/bird.ctl down 2>/dev/null || true"
+            f"{FRR_INIT_SCRIPT} stop 2>/dev/null || true"
         )
         gs.execute_command.assert_called_once_with(
-            "birdc -s /run/bird/bird.ctl down 2>/dev/null || true"
+            f"{FRR_INIT_SCRIPT} stop 2>/dev/null || true"
         )
 
     def test_logs_error_and_continues_on_failure(self, daemon, topology, caplog):
-        import logging
-
         failing = make_node("Sat0")
         failing.execute_command.side_effect = RuntimeError("boom")
         ok = make_node("Sat1")
@@ -185,53 +193,48 @@ class TestOSPFDaemonRemove:
 
         assert "boom" in caplog.text
         ok.execute_command.assert_called_once_with(
-            "birdc -s /run/bird/bird.ctl down 2>/dev/null || true"
+            f"{FRR_INIT_SCRIPT} stop 2>/dev/null || true"
         )
 
 
 class TestBuildOspfConfig:
     """Tests for the _build_ospf_config module-level helper."""
 
-    def test_contains_router_id(self):
+    def test_contains_router_id_and_hostname(self):
         node = make_node("Sat3", loopback_ip="10.0.0.3")
         config = _build_ospf_config(node)
-        assert "router id 10.0.0.3;" in config
+        assert "hostname Sat3" in config
+        assert "ospf router-id 10.0.0.3" in config
+        assert "service integrated-vtysh-config" in config
 
-    def test_does_not_contain_hostname(self):
-        # Bird 2.0.7 (the satellite image) rejects the directive.
-        node = make_node("Sat3", loopback_ip="10.0.0.3")
-        config = _build_ospf_config(node)
-        assert "hostname" not in config
-
-    def test_loopback_is_stub(self):
+    def test_loopback_is_passive_in_area(self):
         node = make_node("Sat0")
         config = _build_ospf_config(node)
-        assert 'interface "lo"' in config
-        assert "stub yes;" in config
+        assert "interface lo" in config
+        assert f"ip ospf area {OSPF_AREA}" in config
+        assert "passive-interface lo" in config
 
     def test_includes_each_interface(self):
         node = make_node("Sat0")
         node.interfaces = [make_iface("Sat0.1", "Gnd0")]
         config = _build_ospf_config(node)
-        assert 'interface "eth1"' in config
-        assert "# link to Gnd0" in config
+        assert "interface eth1" in config
+        assert "! link to Gnd0" in config
+        assert "ip ospf network point-to-point" in config
 
     def test_includes_ospf_timers(self):
         node = make_node("Sat0")
         node.interfaces = [make_iface("Sat0.1", "Sat1")]
         config = _build_ospf_config(node)
-        assert f"hello {OSPF_HELLO_INTERVAL};" in config
-        assert f"dead count {OSPF_DEAD_COUNT};" in config
-
-    def test_ospf_area_value(self):
-        node = make_node("Sat0")
-        config = _build_ospf_config(node)
-        assert f"area {OSPF_AREA}" in config
+        expected_dead = OSPF_HELLO_INTERVAL * OSPF_DEAD_COUNT
+        assert f"ip ospf hello-interval {OSPF_HELLO_INTERVAL}" in config
+        assert f"ip ospf dead-interval {expected_dead}" in config
 
     def test_no_interfaces_still_valid(self):
         node = make_node("Sat0")
         config = _build_ospf_config(node)
-        assert "protocol ospf v2 ospf1" in config
+        assert "router ospf" in config
+        assert "redistribute connected" in config
 
     def test_multiple_interfaces_all_present(self):
         node = make_node("Sat0")
@@ -240,8 +243,8 @@ class TestBuildOspfConfig:
             make_iface("Sat0.2", "Sat2"),
         ]
         config = _build_ospf_config(node)
-        assert 'interface "eth1"' in config
-        assert 'interface "eth2"' in config
+        assert "interface eth1" in config
+        assert "interface eth2" in config
 
 
 class TestAssignIps:
@@ -281,34 +284,28 @@ class TestApplyConfig:
     """Tests for the _apply_config module-level helper."""
 
     def test_writes_config_inside_container(self):
-        import base64
-        import re
-
         node = make_node("Sat0")
         _apply_config(node, "config content")
         cmd = node.execute_command.call_args[0][0]
 
-        assert "start-service.py" not in cmd
-        assert "/etc/bird/bird.conf" in cmd
+        assert "bird" not in cmd
+        assert FRR_CONFIG_PATH in cmd
         match = re.search(r"printf %s '([^']+)' \| base64 -d", cmd)
         assert match is not None
         assert base64.b64decode(match.group(1)).decode() == "config content"
 
-    def test_reloads_or_starts_and_verifies_bird(self):
+    def test_reloads_or_starts_and_verifies_frr(self):
         node = make_node("Sat0")
         _apply_config(node, "config content")
         cmd = node.execute_command.call_args[0][0]
 
-        assert "birdc -s /run/bird/bird.ctl configure" in cmd
-        assert "bird -c /etc/bird/bird.conf -s /run/bird/bird.ctl" in cmd
-        assert cmd.count("birdc -s /run/bird/bird.ctl show status") == 2
+        assert f"{FRR_RELOAD_SCRIPT} --reload {FRR_CONFIG_PATH}" in cmd
+        assert f"{FRR_INIT_SCRIPT} start" in cmd
+        assert "vtysh -c 'show version'" in cmd
 
 
 def _decode_b64_cmd(cmd: str) -> str:
     """Extract and decode the base64 payload from an ip-batch shell command."""
-    import base64
-    import re
-
     match = re.search(r"echo (\S+) \| base64 -d", cmd)
     assert match, f"No base64 payload found in: {cmd}"
     return base64.b64decode(match.group(1)).decode()
