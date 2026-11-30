@@ -64,8 +64,6 @@
     "routing": "static",
     "satellite_image": "jariassuarez/sgnt:satellite",
     "network_launcher": "GONETEM",
-    "ruscker_endpoint": "unix:///run/ruscker/rusckerd.sock",
-    "ruscker_image": "satgonetem-ruscker:latest",
     "gonetem_server": "localhost:10110",
     "use_budget": false,
     "ground_station_pool": "10.0.0.0/10",

@@ -529,10 +529,8 @@ topology._apply_network_config(net_cfg)
 | `protocol` | str | `"ipv4"` | Network-layer protocol |
 | `routing` | str | `"static"` | Default routing method |
 | `satellite_image` | str | `"jariassuarez/sgnt:satellite"` | Docker image for satellite containers |
-| `network_launcher` | str | `"GONETEM"` | Emulation backend (`"GONETEM"` or `"RUSCKER"`) |
+| `network_launcher` | str | `"GONETEM"` | Emulation backend |
 | `gonetem_server` | str | `"localhost:10110"` | GoNetem gRPC server address |
-| `ruscker_endpoint` | str | `"unix:///run/ruscker/rusckerd.sock"` | Ruscker gRPC endpoint |
-| `ruscker_image` | str | `"satgonetem-ruscker:latest"` | Default Ruscker node image |
 | `use_budget` | bool | `False` | Enable link-budget-based capacity calculation |
 | `controller_veth_host` | str | `"veth-host"` | Host-side veth name for the controller link |
 | `controller_veth_peer` | str | `"veth-controller"` | Peer veth name moved into the OVS container |

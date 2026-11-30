@@ -29,25 +29,11 @@ cleanup), and `gonetem_project.py` (YAML/.gnet generation).
 
 gRPC-based backend that delegates all network operations to a running GoNetEm daemon.
 
-### `RusckerLauncher` ([ruscker_launcher.py](ruscker_launcher.py))
-
-Opt-in alternative selected with `NetworkConfig(network_launcher="RUSCKER")`.
-It talks directly to `rusckerd` with the ruscker v0.4.0 gRPC API and is
-composed from `ruscker_client.py` (connection, naming, image checks),
-`ruscker_nodes.py` (create/start/readiness), `ruscker_links.py` (links and
-impairment), `ruscker_runtime.py` (container handle and command transport), and
-`ruscker_teardown.py` (close/force-close).
-
-Ruscker v0.4.0's `Exec` profile drops `CAP_NET_ADMIN`, so the image in
-[`ruscker/`](../../ruscker/README.md) runs `sgn-agent` as PID 1 and `sgn-exec` as
-the gRPC-exec'd client; commands still travel through `NodeService.Exec`.
-GoNetEm remains the default backend.
-
 ## Creating a new launcher
 
 1. Subclass `NetworkLauncher`.
 2. Implement all eight abstract methods listed above.
-3. In `start_containers`, set `node.container`, `node.container_pid`, and (when the backend does not execute commands itself) `node.container_runtime` on every node — the rest of the system relies on these for command execution (routing, monitoring, traffic).
+3. In `start_containers`, set `node.container` and `node.container_pid` on every node — the rest of the system relies on these for `exec_run` calls (routing, FRR, monitoring, etc.).
 4. Register the launcher with `register_launcher("MY_BACKEND", MyLauncher)` and set `network_launcher="MY_BACKEND"`.
 
 ```python

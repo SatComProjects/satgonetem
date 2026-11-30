@@ -627,4 +627,3 @@ def test_attach_containers_uses_injected_container_runtime():
     assert node.container_pid == 4321
     assert node.grpc_client is launcher._client
     assert node.project_id == "project-1"
-    assert node.container_runtime is runtime

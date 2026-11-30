@@ -1,4 +1,0 @@
-# Docker build context for the SatGoNetEm Ruscker image.
-__pycache__/
-*.pyc
-.venv/

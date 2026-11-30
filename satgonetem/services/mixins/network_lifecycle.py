@@ -51,20 +51,12 @@ class NetworkLifecycleMixin:
         self._pending_force_close = False
         self._reset_backend_link_tracking()
 
-        from satgonetem.launchers.registry import (
-            create_launcher,
-            resolve_server_address,
-        )
+        from satgonetem.launchers.registry import create_launcher
 
-        launcher_name = getattr(self, "network_launcher", "GONETEM")
         launcher = create_launcher(
-            launcher_name,
+            getattr(self, "network_launcher", "GONETEM"),
             topology_manager=self,
-            server_address=resolve_server_address(
-                launcher_name,
-                gonetem_server=self.gonetem_server,
-                ruscker_endpoint=getattr(self, "ruscker_endpoint", None),
-            ),
+            server_address=self.gonetem_server,
             project_name=self.project_name,
             isl_capacity_kbps=self.isl_link_capacity,
             gnd_capacity_kbps=self.gnd_link_capacity,

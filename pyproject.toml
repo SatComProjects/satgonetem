@@ -85,7 +85,6 @@ pythonpath = ["."]
 markers = [
     "unit: fast, deterministic unit tests",
     "integration: requires Docker, root, network, or another external service",
-    "ruscker: requires a privileged rusckerd and the custom Ruscker image; also marked integration",
     "root: requires root or effective CAP_NET_ADMIN and CAP_SYS_ADMIN; also marked integration",
     "slow: takes substantially longer than a unit test",
     "benchmark: performance or scale benchmark",
@@ -95,7 +94,6 @@ markers = [
 source = ["satgonetem"]
 omit = [
     "satgonetem/proto/*",
-    "satgonetem/proto/ruscker/v1/*",
     "*/__pycache__/*",
 ]
 
@@ -119,8 +117,6 @@ target-version = "py310"
 exclude = [
     "satgonetem/proto/netem_pb2.py",
     "satgonetem/proto/netem_pb2_grpc.py",
-    "satgonetem/proto/ruscker/v1/*_pb2.py",
-    "satgonetem/proto/ruscker/v1/*_pb2_grpc.py",
 ]
 
 [tool.ruff.lint]
