@@ -8,6 +8,18 @@
 # networking, MPLS, QoS, traffic generation, and diagnostic tools required by
 # SatGoNetEm.
 
+FROM debian:trixie-slim AS net-logger-builder
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY src/net_logger.c /tmp/net_logger.c
+RUN gcc -std=c11 -O2 -Wall -Wextra -Werror /tmp/net_logger.c -o /usr/local/bin/sgnl-net-logger \
+    && strip /usr/local/bin/sgnl-net-logger
+
 FROM debian:trixie-slim AS base
 
 LABEL org.opencontainers.image.source="https://github.com/SatComProjects/satgonetem" \
@@ -49,6 +61,7 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
         traceroute \
     && rm -rf /var/lib/apt/lists/* /usr/sbin/policy-rc.d
 
+COPY --from=net-logger-builder /usr/local/bin/sgnl-net-logger /usr/local/bin/sgnl-net-logger
 COPY frr/daemons /etc/frr/daemons
 COPY frr/frr.conf /etc/frr/frr.conf
 COPY scripts/iinit.py /usr/bin/iinit.py
