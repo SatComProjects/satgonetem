@@ -1,10 +1,12 @@
 """Helpers for the per-satellite link-usage sampler.
 
-Each satellite container runs a small Bash sampler written by
-:func:`build_net_logger_script`. The sampler appends one JSON object per
-sample to ``/tmp/interfaces/<project>.<SatN>``. Every object maps interface
-names to a single bits-per-second value, ``max(rx_bps, tx_bps)``, because the
-topology link key is direction-independent.
+Each satellite container runs the compiled C sampler installed at
+:data:`NET_LOGGER_BIN` (built from ``docker/src/net_logger.c``), falling back
+to the Bash sampler written by :func:`build_net_logger_script` on images that
+do not ship the binary. The sampler appends one JSON object per sample to
+``/tmp/interfaces/<project>.<SatN>``. Every object maps interface names to a
+single bits-per-second value, ``max(rx_bps, tx_bps)``, because the topology
+link key is direction-independent.
 
 ``/tmp`` is bind-mounted into every node container by the launchers, so the
 host-side monitor can read the same files without an RPC.
@@ -18,6 +20,7 @@ import math
 import shlex
 from typing import Any
 
+NET_LOGGER_BIN = "/usr/local/bin/sgnl-net-logger"
 NET_LOGGER_DIR = "/tmp/interfaces"
 NET_LOGGER_INTERVAL_S = 1.0
 
@@ -184,7 +187,8 @@ def build_start_command(destination: str, interval_s: float, token: str) -> str:
     """Build the detached command that starts one sampler.
 
     The command stops any older sampler for the same destination, removes the
-    old samples, and pipes the encoded script into a detached Bash process.
+    old samples, and executes :data:`NET_LOGGER_BIN` when present in the
+    container image, falling back to the inline Bash sampler otherwise.
     """
     destination = _validate_destination(destination)
     interval = _validate_interval(interval_s)
@@ -193,13 +197,18 @@ def build_start_command(destination: str, interval_s: float, token: str) -> str:
         "ascii"
     )
     selector = _token_selector(token)
+    quoted_dest = shlex.quote(destination)
+    quoted_interval = shlex.quote(str(interval))
     return (
         f"{selector}; "
         f'pkill -f -- "$pattern" >/dev/null 2>&1 || true; '
-        f"rm -f {shlex.quote(destination)}; "
+        f"rm -f {quoted_dest}; "
+        f"if [ -x {NET_LOGGER_BIN} ]; then "
+        f'exec {NET_LOGGER_BIN} {quoted_dest} {quoted_interval} "$token"; '
+        f"else "
         f"printf %s {shlex.quote(encoded)} | base64 -d | "
-        f"bash -s -- {shlex.quote(destination)} {shlex.quote(str(interval))} "
-        f'"$token"'
+        f'bash -s -- {quoted_dest} {quoted_interval} "$token"; '
+        f"fi"
     )
 
 

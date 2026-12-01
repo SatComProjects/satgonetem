@@ -13,6 +13,7 @@ import time
 import pytest
 
 from satgonetem.utils.net_logger import (
+    NET_LOGGER_BIN,
     NET_LOGGER_DIR,
     NET_LOGGER_INTERVAL_S,
     build_net_logger_script,
@@ -24,6 +25,7 @@ from satgonetem.utils.net_logger import (
 
 
 def test_defaults_match_the_monitor_contract() -> None:
+    assert NET_LOGGER_BIN == "/usr/local/bin/sgnl-net-logger"
     assert NET_LOGGER_DIR == "/tmp/interfaces"
     assert NET_LOGGER_INTERVAL_S == 1.0
 
@@ -162,14 +164,15 @@ def test_start_command_kills_stale_sampler_truncates_and_launches_script() -> No
     token = net_logger_token(destination)
 
     command = build_start_command(destination, 1.5, token)
-    tokens = shlex.split(command)
 
     assert "pkill" in command
     assert 'pattern="[s]${token#s}"' in command
     assert "base64 -d" in command
     assert token not in command
     assert base64.b64encode(token.encode("utf-8")).decode("ascii") in command
-    assert tokens[-6:] == ["bash", "-s", "--", destination, "1.5", "$token"]
+    assert f"if [ -x {NET_LOGGER_BIN} ]; then" in command
+    assert f'exec {NET_LOGGER_BIN} {shlex.quote(destination)} 1.5 "$token"' in command
+    assert f'bash -s -- {shlex.quote(destination)} 1.5 "$token"' in command
 
     encoded = re.findall(r"printf %s (\S+) \| base64 -d", command)
     assert len(encoded) == 2

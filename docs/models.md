@@ -170,7 +170,7 @@ Adds:
 | `is_addressable()` / `set_addressable(status)` | Read/write the flag |
 | `satcom_object` | `sat_com_model.Satellite` backing this node |
 | `sync_position_from_satcom(altitude_unit="m")` | Copy latitude/longitude/altitude from `satcom_object.spatial_position`, converting the altitude from metres (default) or taking it as kilometres |
-| `start_net_logger(project_name, path="/tmp/interfaces", interval_s=1.0)` | Start the detached Bash usage sampler writing `<path>/<project_name>.<node_name>` |
+| `start_net_logger(project_name, path="/tmp/interfaces", interval_s=1.0)` | Start the detached link-usage sampler (`/usr/local/bin/sgnl-net-logger`, falling back to Bash) writing `<path>/<project_name>.<node_name>` |
 | `stop_net_logger(project_name, path="/tmp/interfaces")` | Stop the sampler and remove its samples |
 | `default_qos_is_on`, `program_specific_qos_is_on`, `qos_configuration_count` | Legacy QoS bookkeeping used by the TBF helper |
 
