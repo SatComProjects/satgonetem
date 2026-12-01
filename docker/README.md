@@ -22,6 +22,9 @@ SatGoNetEm features:
   `netcat-openbsd`.
 - **Container lifecycle:** `/usr/bin/iinit.py` runs as PID 1 and handles
   `SIGTERM`/`SIGINT` cleanly for GoNetEm.
+- **Link-usage sampler:** `/usr/local/bin/sgnl-net-logger` (compiled from
+  `docker/src/net_logger.c` in a multi-stage build) samples `eth*` byte
+  counters directly in C with zero subprocess forks per tick.
 
 ## Building images
 
