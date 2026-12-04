@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "satgonetem"
-version = "0.4.1"
+version = "0.4.2"
 description = "SatGoNetem - Satellite Network Emulation Tool"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -42,7 +42,7 @@ dependencies = [
     "astropy>=6.1.7",
     "pyroute2>=0.7.0",
     "yaspin>=3.0.0",
-    "sat_com_topology @ git+https://github.com/SatComProjects/satComTopology.git@v5.0.3",
+    "sat_com_topology @ git+https://github.com/SatComProjects/satComTopology.git@e263872f70c9f101be0225a73a048118ff103fd7",
     "igraph>=1.0.0",
     "itur>=0.4.0",
 ]

@@ -183,8 +183,8 @@ empty = create_empty_project("Scratch", start_date="01/01/2026 00:00:00")
 
 `create_test_project()` uses:
 
-- a Walker **star** shell with 7 planes, 11 satellites per plane,
-  86.4° inclination, 14.35 rev/day;
+- a Walker **delta** shell with 7 planes, 11 satellites per plane,
+  86.4° inclination, 14.35 rev/day, using Ballard `layout` (`fast`) phasing;
 - five European ground stations (Berlin, London, Paris, Rome, Madrid) unless
   `ground_stations_file` points to a CSV;
 - `best-angle-until-disconnection` connectivity, 10° elevation mask,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -46,6 +47,53 @@ def test_bundled_topologies_are_present():
     assert "test_topology.json" in names
     assert "starlink_topology.json" in names
     assert topology_files_dir().joinpath("test_topology.json").is_file()
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "test_topology.json",
+        "iris2_topology.json",
+        "kuiper_topology.json",
+        "starlink_topology.json",
+    ],
+)
+def test_delta_topologies_use_ballard_fast_layout(name):
+    for root in (REPO_ROOT / "topology_files", topology_files_dir()):
+        data = json.loads(root.joinpath(name).read_text(encoding="utf-8"))
+        shells = data["simulation_property"]["walker_shells"]
+        assert shells, f"{name} must define at least one walker shell"
+        for shell in shells:
+            assert shell["type"] == "delta"
+            design = shell["constellation_property"].get("design")
+            assert design is not None
+            assert design["method"] == "ballard"
+            assert design["mode"] == "layout"
+            assert design["search_effort"] == "fast"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "iridium_topology.json",
+        "oneweb_topology.json",
+    ],
+)
+def test_star_topologies_remain_star_without_ballard_design(name):
+    for root in (REPO_ROOT / "topology_files", topology_files_dir()):
+        data = json.loads(root.joinpath(name).read_text(encoding="utf-8"))
+        for shell in data["simulation_property"]["walker_shells"]:
+            assert shell["type"] == "star"
+            assert shell["constellation_property"].get("design") is None
+
+
+def test_repo_and_bundled_topology_files_stay_in_sync():
+    repo_dir = REPO_ROOT / "topology_files"
+    bundled_dir = topology_files_dir()
+    for name in sample_topology_names():
+        assert (repo_dir / name).read_text(encoding="utf-8") == bundled_dir.joinpath(
+            name
+        ).read_text(encoding="utf-8")
 
 
 def test_resolve_topology_accepts_explicit_and_bundled_paths(tmp_path):
