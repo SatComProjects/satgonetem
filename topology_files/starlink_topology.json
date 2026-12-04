@@ -31,7 +31,12 @@
           "amount_of_satellite_per_orbit_plane": 22,
           "inclination": 53.0,
           "phase_difference_between_satellites": false,
-          "mean_revolution_per_day": 15.31
+          "mean_revolution_per_day": 15.31,
+          "design": {
+            "method": "ballard",
+            "mode": "layout",
+            "search_effort": "fast"
+          }
         },
         "orbital_connectivity_property": {
           "maximum_inter_satellite_count": 4,

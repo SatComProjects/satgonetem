@@ -11,11 +11,23 @@ from sat_com_builder.models import (
     SimulationProperty,
     WalkerShellProperty,
 )
-from sat_com_constellation.models import WalkerConstellationProperty
+from sat_com_constellation.models import (
+    DeltaDesignProperty,
+    WalkerConstellationProperty,
+)
 
 from satgonetem.utils.project_ground_objects import GroundObjectFile, GroundStationEntry
 
 _DATE_FORMAT = "%d/%m/%Y %H:%M:%S"
+
+
+def default_ballard_layout_design() -> DeltaDesignProperty:
+    """Return the default Ballard layout design for Walker Delta shells."""
+    return DeltaDesignProperty(
+        method="ballard",
+        mode="layout",
+        search_effort="fast",
+    )
 
 
 def _resolve_simulation_dates(start_date: str, end_date: str) -> tuple[str, str]:
@@ -51,9 +63,9 @@ def create_test_project(
 ) -> SimulationProperty:
     """Build a minimal SimulationProperty suitable for tests and quick experiments.
 
-    Uses a small Iridium-like Walker Star constellation (7 planes x 11 sats,
-    86.4 deg inclination) and a default set of five European ground stations
-    when none are supplied.
+    Uses a small Walker Delta constellation (7 planes x 11 sats, 86.4 deg
+    inclination) with Ballard fast layout phasing and a default set of five
+    European ground stations when none are supplied.
 
     Args:
         simulation_name: Name assigned to the simulation. Defaults to
@@ -108,7 +120,7 @@ def create_test_project(
     )
 
     shell = WalkerShellProperty(
-        type="star",
+        type="delta",
         constellation_property=WalkerConstellationProperty(
             identifier="LEO",
             amount_of_orbit_plane=7,
@@ -116,6 +128,7 @@ def create_test_project(
             inclination=86.4,
             mean_revolution_per_day=14.35,
             phase_difference_between_satellites=True,
+            design=default_ballard_layout_design(),
         ),
         orbital_connectivity_property=OrbitalConnectivityProperty(
             adjacent_inter_satellite_shifting=0,

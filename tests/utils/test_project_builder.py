@@ -226,6 +226,18 @@ class TestSimulationDates:
         assert project.start_date == "02/02/2025 06:30:00"
         assert project.end_date == "02/02/2025 06:40:00"
 
+    def test_test_project_uses_ballard_fast_layout(self):
+        project = create_test_project(start_date="01/01/2024 00:00:00")
+
+        assert len(project.walker_shells) == 1
+        shell = project.walker_shells[0]
+        assert shell.type == "delta"
+        design = shell.constellation_property.design
+        assert design is not None
+        assert design.method == "ballard"
+        assert design.mode == "layout"
+        assert design.search_effort == "fast"
+
 
 class TestSimulationManagerHelpers:
     """Tests for helper functions that interact with a SimulationManager."""
