@@ -80,7 +80,7 @@ pip install git+https://github.com/satcomprojects/satgonetem
 The primary external dependency is `sat_com_topology`:
 
 ```
-git+https://github.com/SatComProjects/satComTopology.git@v5.0.3
+git+https://github.com/SatComProjects/satComTopology.git@e263872f70c9f101be0225a73a048118ff103fd7
 ```
 
 The repository is public; pip fetches it from GitHub at install time, so an

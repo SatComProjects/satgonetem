@@ -37,9 +37,9 @@ print(len(topology.links))            # number of active links
 ```
 
 `create_test_project` returns a `SimulationProperty` representing a pre-configured
-Iridium-like Walker Star constellation (7 planes x 11 satellites, 86.4 deg
-inclination) with five European ground stations. Use it to prototype or run tests
-without writing any configuration code.
+Walker Delta constellation (7 planes x 11 satellites, 86.4 deg inclination) with
+Ballard `layout` (`fast`) phasing and five European ground stations. Use it to
+prototype or run tests without writing any configuration code.
 
 ---
 

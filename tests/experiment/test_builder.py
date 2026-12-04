@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from satgonetem.experiment import GroundStationSpec, Scenario, ShellSpec
-from satgonetem.experiment.builder import build_scenario_topology
+from satgonetem.experiment.builder import _walker_shell, build_scenario_topology
 from satgonetem.services.topology_satcom import NetworkConfig, TopologyManager
 
 
@@ -56,3 +56,22 @@ def test_builder_rejects_file_backed_scenario():
         assert "shell-based" in str(exc)
     else:  # pragma: no cover - defensive
         raise AssertionError("expected ValueError")
+
+
+def test_walker_shell_uses_ballard_fast_layout_for_delta_only():
+    delta_shell = _walker_shell(
+        ShellSpec("LEO", planes=3, satellites_per_plane=3, pattern="delta"),
+        ["Ground Stations"],
+    )
+    assert delta_shell.type == "delta"
+    assert delta_shell.constellation_property.design is not None
+    assert delta_shell.constellation_property.design.method == "ballard"
+    assert delta_shell.constellation_property.design.mode == "layout"
+    assert delta_shell.constellation_property.design.search_effort == "fast"
+
+    star_shell = _walker_shell(
+        ShellSpec("POLAR", planes=3, satellites_per_plane=3, pattern="star"),
+        ["Ground Stations"],
+    )
+    assert star_shell.type == "star"
+    assert star_shell.constellation_property.design is None

@@ -24,14 +24,19 @@
     ],
     "walker_shells": [
       {
-        "type": "star",
+        "type": "delta",
         "constellation_property": {
           "identifier": "LEO",
           "amount_of_orbit_plane": 6,
           "amount_of_satellite_per_orbit_plane": 11,
           "inclination": 86.4,
           "phase_difference_between_satellites": true,
-          "mean_revolution_per_day": 14.35
+          "mean_revolution_per_day": 14.35,
+          "design": {
+            "method": "ballard",
+            "mode": "layout",
+            "search_effort": "fast"
+          }
         },
         "orbital_connectivity_property": {
           "maximum_inter_satellite_count": 4,

@@ -22,6 +22,7 @@ from satgonetem.utils.project_builder import (
     GroundStationEntry,
     create_empty_project,
 )
+from satgonetem.utils.project_fixtures import default_ballard_layout_design
 
 __all__ = ["build_scenario_topology"]
 
@@ -29,6 +30,7 @@ __all__ = ["build_scenario_topology"]
 def _walker_shell(
     spec: ShellSpec, ground_station_ids: list[str]
 ) -> WalkerShellProperty:
+    design = default_ballard_layout_design() if spec.pattern == "delta" else None
     return WalkerShellProperty(
         type=spec.pattern,
         constellation_property=WalkerConstellationProperty(
@@ -38,6 +40,7 @@ def _walker_shell(
             inclination=spec.inclination_deg,
             mean_revolution_per_day=spec.revs_per_day,
             phase_difference_between_satellites=spec.phase_difference,
+            design=design,
         ),
         orbital_connectivity_property=OrbitalConnectivityProperty(
             adjacent_inter_satellite_shifting=0,
