@@ -1,6 +1,6 @@
 # 0014 — Experiment terminal console
 
-- **Status:** Accepted
+- **Status:** Implemented
 - **Date:** 2026-12-07
 - **Depends on:** 0010, 0011, 0012
 
@@ -78,4 +78,18 @@ Run a small live scenario when GoNetEm and Docker are available.
 
 ## Completion report
 
-Implementation and verification pending.
+The console uses the existing scenario and experiment APIs. The worker
+keeps backend output out of the terminal and reports lifecycle checkpoints
+without moving network behavior into Textual.
+
+The parser, cooperative stop, and RPC deadline regressions failed before
+implementation. The focused run of console, runner, CLI, backend control,
+link-operation, and routing-verifier tests passed all 187 tests. Ruff lint
+and formatting, mypy, `uv lock --check`, the dependency audit, and the 0.5.0
+package build exited successfully. The audit could not check packages
+installed from the Git source or the local project.
+
+The Docker and GoNetEm prerequisite checks passed. The live smoke test
+found a running GoNetEm container and exited before opening a project.
+Live counts, node inspection, and cleanup remain unverified against the
+shared host. Dry and offline subprocess tests exercised artifact creation.
