@@ -249,6 +249,20 @@ def _cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_tui(args: argparse.Namespace) -> int:
+    try:
+        from satgonetem.tui.app import ExperimentApp
+    except ModuleNotFoundError as exc:
+        if exc.name != "textual":
+            raise
+        raise RuntimeError(
+            "Install the console with 'pip install satgonetem[tui]'"
+        ) from exc
+
+    ExperimentApp(args.scenario).run()
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the CLI parser."""
     parser = argparse.ArgumentParser(
@@ -304,6 +318,10 @@ def build_parser() -> argparse.ArgumentParser:
     report.add_argument("run_dir")
     report.add_argument("--json", action="store_true")
     report.set_defaults(func=_cmd_report)
+
+    tui = subparsers.add_parser("tui", help="open the experiment console")
+    tui.add_argument("scenario", type=Path, nargs="?", help="YAML scenario to open")
+    tui.set_defaults(func=_cmd_tui)
 
     return parser
 

@@ -182,3 +182,19 @@ def test_successful_tick_advances_the_counter_exactly_once():
 
     assert time_manager.get_current_time() == _START + timedelta(seconds=60)
     assert topology.current_time_step == 4
+
+
+def test_tick_diagnostics_identify_attempts_and_update_failures(caplog):
+    topology, _ = _topology_with_real_tick()
+    topology.bulk_link_operations.return_value = {
+        **_EMPTY_LINK_STATS,
+        "updated_count": 1,
+        "update_error_count": 1,
+    }
+
+    with caplog.at_level("INFO"):
+        TopologySyncMixin.update_simulation(topology)
+
+    assert "Update attempts: 1" in caplog.text
+    assert "Update failures: 1" in caplog.text
+    assert topology.last_link_operation_stats["updated_count"] == 1

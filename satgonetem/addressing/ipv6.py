@@ -29,13 +29,14 @@ import heapq
 import ipaddress
 import threading
 from collections.abc import Hashable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from satgonetem.addressing.ipv4 import (
     AddressPlanConfigurationError,
     AddressPlanError,
     AddressPlanExhausted,
     NodeKind,
+    _link_is_reversed,
 )
 
 __all__ = [
@@ -265,7 +266,7 @@ class Ipv6AddressPlan:
         self._nodes: dict[int, Ipv6NodeAddress] = {}
         self._next_node_slot: dict[NodeKind, int] = {kind: 0 for kind in self._pools}
         self._owner_slots: dict[int, _OwnerSlots] = {}
-        self._links: dict[Hashable, Ipv6LinkAddress] = {}
+        self._links: dict[Hashable, tuple[tuple[int, int], Ipv6LinkAddress]] = {}
 
     # ------------------------------------------------------------------
     # Node blocks
@@ -358,11 +359,19 @@ class Ipv6AddressPlan:
         The owner is selected by :attr:`NodeKind.priority` and then by the
         lower node ID.  The lower-priority endpoint always receives the lower
         address of the /127, making the result independent of link orientation.
+        The returned fields follow the requested source and target order.
+        Reusing a key for different endpoints raises :class:`AddressPlanError`.
         """
+        endpoints = (source_id, target_id)
         with self._lock:
             existing = self._links.get(link_key)
             if existing is not None:
-                return existing
+                allocated, address = existing
+                if _link_is_reversed(link_key, allocated, endpoints):
+                    return replace(
+                        address, source=address.target, target=address.source
+                    )
+                return address
 
             source = self.node_address(source_id)
             target = self.node_address(target_id)
@@ -404,26 +413,29 @@ class Ipv6AddressPlan:
                 source=ipaddress.IPv6Interface(f"{source_ip}/{_LINK_PREFIX_LEN}"),
                 target=ipaddress.IPv6Interface(f"{target_ip}/{_LINK_PREFIX_LEN}"),
             )
-            self._links[link_key] = address
+            self._links[link_key] = (endpoints, address)
             return address
 
     def release_link(self, link_key: Hashable) -> None:
         """Release a link's /127 slot, if it was allocated."""
         with self._lock:
-            address = self._links.pop(link_key, None)
-            if address is None:
+            existing = self._links.pop(link_key, None)
+            if existing is None:
                 return
+            _, address = existing
             owner_slots = self._owner_slots.get(address.owner_id)
             if owner_slots is not None:
                 owner_slots.release(address.slot)
 
     def link_address(self, link_key: Hashable) -> Ipv6LinkAddress | None:
-        """Return an already-allocated link address, or ``None``."""
-        return self._links.get(link_key)
+        """Return an allocated address in its original orientation, or ``None``."""
+        existing = self._links.get(link_key)
+        return existing[1] if existing is not None else None
 
     def link_addresses(self) -> tuple[Ipv6LinkAddress, ...]:
         """Return all allocated link addresses in allocation order."""
-        return tuple(self._links.values())
+        with self._lock:
+            return tuple(address for _, address in self._links.values())
 
     # ------------------------------------------------------------------
     # Introspection

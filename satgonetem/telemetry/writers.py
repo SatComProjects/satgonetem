@@ -39,9 +39,13 @@ def write_json(path: str | Path, payload: Any) -> Path:
     temporary file that replaces the target atomically, so a failure cannot
     leave a truncated artifact behind.
     """
+    return write_text_atomic(path, json.dumps(payload, indent=2, default=str) + "\n")
+
+
+def write_text_atomic(path: str | Path, text: str) -> Path:
+    """Replace a text file after its new contents have been written."""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(payload, indent=2, default=str) + "\n"
     descriptor, temporary = tempfile.mkstemp(
         prefix=f".{target.name}.", dir=str(target.parent)
     )

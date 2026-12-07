@@ -121,9 +121,9 @@ class LinkOpsMixin:
 
         Returns:
             dict: Contains counts and timing information for link operations:
-                - 'added_count': Number of links added
-                - 'updated_count': Number of links updated
-                - 'deleted_count': Number of links deleted
+                - 'added_count': Number of links selected for addition
+                - 'updated_count': Number of links selected for update
+                - 'deleted_count': Number of links selected for deletion
                 - 'add_time_total': Sum of actual add-operation durations
                 - 'add_time_wall': First add submission to last add completion
                 - 'add_time_per_link': Average actual add-operation duration

@@ -513,8 +513,14 @@ class Scenario:
         source = Path(path)
         if not source.is_file():
             raise FileNotFoundError(f"Scenario file does not exist: {source}")
+        return cls.from_yaml(source.read_text(encoding="utf-8"), source)
+
+    @classmethod
+    def from_yaml(cls, text: str, source: str | Path) -> Scenario:
+        """Validate YAML using the supplied source path for relative references."""
+        source = Path(source)
         try:
-            data = yaml.safe_load(source.read_text(encoding="utf-8"))
+            data = yaml.safe_load(text)
         except yaml.YAMLError as exc:
             raise ScenarioError(f"Invalid YAML in {source}: {exc}") from exc
         if not isinstance(data, Mapping):
@@ -551,7 +557,7 @@ class Scenario:
         network = _require_mapping(data.get("network", {}), "scenario.network")
         if network:
             try:
-                from satgonetem.services.topology_satcom import NetworkConfig
+                from satgonetem.services.network_config import NetworkConfig
 
                 NetworkConfig.from_mapping(dict(network))
             except (TypeError, ValueError) as exc:

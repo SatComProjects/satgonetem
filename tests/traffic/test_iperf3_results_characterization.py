@@ -288,3 +288,8 @@ def test_to_json_raw_is_the_same_dict_by_reference() -> None:
     first["raw"]["marker"] = "shared"
     assert result._data["marker"] == "shared"
     assert second["raw"]["marker"] == "shared"
+
+
+def test_iperf3_results_reject_tool_error_output():
+    with pytest.raises(ValueError, match="connection refused"):
+        Iperf3Results('{"error":"connection refused"}', Iperf3Config())

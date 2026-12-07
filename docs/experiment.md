@@ -24,7 +24,8 @@ satgonetem report runs/001
   default `LEO` shell (6 planes × 11 satellites). `edit` opens an existing
   scenario in the same shell (defaults to the last created/edited scenario,
   then `scenario.yaml`). Neither command uses an external editor.
-- `run` starts a scenario. `--dry-run` validates and writes the manifest only.
+- `run` starts a scenario. `--dry-run` validates the scenario and resolves
+  any referenced topology before writing the manifest and empty run artifacts.
   `--offline` loads and samples the topology without starting containers.
 - `report` summarizes a run directory and prints the report path.
 
@@ -109,15 +110,18 @@ Generated stations are emulated as `Gnd<N>`, `Gnd<N+1>`, ... where `N` is the
 total satellite count.
 
 Validation rejects unknown fields, unsupported traffic tools, malformed event
-actions, and traffic with `tick_s != 1`. A link-down event is expanded into a
-matching link-up event when `duration_s > 0`.
+actions, and traffic with `tick_s != 1`. A link-down event with `duration_s > 0`
+schedules a link-up event. Overlapping timed outages on the same link restore
+it at the latest end time. An explicit link-up or an indefinite link-down
+cancels a pending automatic restoration.
 
 ### Event semantics
 
 - `link_down` / `link_up` set the link's local admin state and call
   `NodeSetIfState` on both endpoints. The topology's satcom-derived
   `is_active` flag is left untouched, and `Link.admin_up` prevents later ticks
-  from overwriting the interface state.
+  from overwriting the interface state. Initialized routing is refreshed
+  after each state change.
 - `impairment` updates loss/jitter and marks the link for a backend update.
 - `node_restart` calls the raw GoNetEm `NodeRestart` RPC and clears the
   cached container/PID. Addresses, routes, and qdiscs must be reconfigured
@@ -131,9 +135,15 @@ runner fast-forwards. `tick_s` must be 1 when traffic is present because
 `FlowScheduler` and the traffic tools use wall-clock durations. Sub-second ticks
 and deterministic replay are not part of this pass.
 
+The runner applies events before starting traffic at the same tick, including
+at time zero. Real-time runs wait for each tick's deadline before updating
+the topology. A fractional final interval dispatches actions through
+`duration_s` against the last full topology tick.
+
 ## Run artifacts
 
-Each run directory contains:
+Each run gets a new directory. If its requested or generated path already
+exists, the runner tries a numbered suffix. Each run directory contains:
 
 | File | Contents |
 |---|---|
@@ -185,3 +195,35 @@ unbounded by default so the legacy API keeps working for large topologies; pass
 - No deterministic seed/replay, pause/resume, or Prometheus endpoint yet.
 - Capture and snapshot are exposed as raw backend controls; they are not
   integrated into the runner.
+
+## Experiment terminal console
+
+Install the optional interface with `uv sync --extra tui` from the checkout
+or `pip install 'satgonetem[tui]'` from a distribution. Launch it with
+`satgonetem tui [scenario.yaml]`. Open an existing scenario or use
+`/new PATH` for the default Walker constellation. The experiment pane
+shows a summary above the YAML editor. Use `/validate` to check the draft
+and topology reference, then `/save` or Ctrl+S to write it. The editor
+preserves the YAML you enter, including comments and relative references.
+
+Enter `/run dry` to validate and write run artifacts without loading the
+topology, `/run offline` to load and sample without containers, or `/run live`
+to check the host and start GoNetEm. An optional output path follows the
+mode. Quote paths containing spaces. Press F1 for commands, Ctrl+P to
+focus the command bar, or F6 to switch between experiment and health panes.
+
+The health pane shows the run phase, latest link counts, GoNetEm-reported
+running nodes and interface state, address application, and routing
+initialization. During a live run use `/node Sat0` for a one-time Docker
+check of a node's container state, installed addresses, and IPv4 routes.
+This check requires the Docker CLI and the `ip` command in the container.
+Observation ages reflect when the values were read. Routing initialization
+indicates that setup returned successfully. Use installed-route inspection
+or the connectivity results to check forwarding separately.
+
+Use `/stop` to request cancellation or `/quit` to stop and then exit.
+A stop takes effect between backend operations and wakes paced simulation
+waits. An operation already in progress, such as project startup or the
+final connectivity matrix, finishes before cleanup can proceed. Review
+cleanup or worker errors in the health pane and use `/report` to read the
+latest run report.

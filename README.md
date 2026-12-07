@@ -101,10 +101,11 @@ pip install -e ".[dev]"
 
 The `GoNetEmLauncher` backend delegates network operations to a running `gonetem-server` daemon via gRPC. SatGoNetEm is developed against the [SatComProjects fork of GoNetEm](https://github.com/SatComProjects/gonetem).
 
-Clone and install from source:
+From a SatGoNetem source checkout, initialize the pinned GoNetEm submodule
+and install it:
 
 ```bash
-git clone https://github.com/SatComProjects/gonetem
+git submodule update --init gonetem
 cd gonetem
 sudo make install-amd64   # or install-arm64
 gonetem-console pull
@@ -226,6 +227,7 @@ topology.stop_gonetem()  # remove containers, veth pairs, and qdiscs
 
 ```bash
 satgonetem doctor
+satgonetem tui scenario.yaml  # optional tui extra
 satgonetem summary topology_files/test_topology.json
 satgonetem create my-scenario
 satgonetem edit my-scenario.yaml
