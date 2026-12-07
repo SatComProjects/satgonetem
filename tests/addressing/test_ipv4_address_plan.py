@@ -8,6 +8,7 @@ import pytest
 
 from satgonetem.addressing import (
     AddressPlanConfigurationError,
+    AddressPlanError,
     AddressPlanExhausted,
     Ipv4AddressPlan,
     NodeKind,
@@ -185,8 +186,26 @@ class TestLinkAddresses:
         plan.register_node(0, NodeKind.SATELLITE)
         plan.register_node(1, NodeKind.SATELLITE)
         first = plan.allocate_link("x", 0, 1)
-        second = plan.allocate_link("x", 1, 0)
+        second = plan.allocate_link("x", 0, 1)
         assert first is second
+
+        reverse = plan.allocate_link("x", 1, 0)
+        assert reverse.source == first.target
+        assert reverse.target == first.source
+        assert reverse.slot == first.slot
+        assert reverse.owner_id == first.owner_id
+        assert plan.link_address("x") is first
+
+    def test_existing_link_key_rejects_different_endpoints(self):
+        plan = make_plan()
+        for node_id in range(3):
+            plan.register_node(node_id, NodeKind.SATELLITE)
+        original = plan.allocate_link("x", 0, 1)
+
+        with pytest.raises(AddressPlanError, match="already allocated"):
+            plan.allocate_link("x", 0, 2)
+
+        assert plan.link_address("x") is original
 
     def test_release_reuses_lowest_slot(self):
         plan = make_plan()

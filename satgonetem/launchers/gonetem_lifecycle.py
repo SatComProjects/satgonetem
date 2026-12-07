@@ -11,6 +11,7 @@ import grpc
 from google.protobuf import empty_pb2
 
 from satgonetem.launchers.gonetem_client import GoNetEmClientMixin
+from satgonetem.launchers.gonetem_inspection import container_name
 from satgonetem.proto import netem_pb2
 
 LINK_UPDATE_CHUNK_SIZE = 512
@@ -224,9 +225,9 @@ class GoNetEmLifecycleMixin(GoNetEmClientMixin):
         attached = 0
 
         for node_name, node in nodes_by_name.items():
-            container_name = f"ntm{project_id}.{node_name}"
+            name = container_name(project_id, node_name)
             try:
-                container = self._container_runtime.get(container_name)
+                container = self._container_runtime.get(name)
                 node.container = container
                 pid = container.attrs.get("State", {}).get("Pid")
                 if pid:

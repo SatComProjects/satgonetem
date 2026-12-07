@@ -574,7 +574,23 @@ class NetworkLifecycleMixin:
         Args:
             routing_method: Optional routing method to initialize (default: 'static').
                             Must be one of the allowed routing methods.
+
+        Raises:
+            RuntimeError: If routing initialization fails.
         """
-        self.start_gonetem()
-        self.set_ip_addresses()
-        self.init_routing(routing_method=routing_method)
+        started = self.start_gonetem() is not None
+        try:
+            self.set_ip_addresses()
+            if self.init_routing(routing_method=routing_method) < 0:
+                raise RuntimeError(
+                    f"Routing initialization failed for {routing_method!r}"
+                )
+        except BaseException:
+            if started:
+                try:
+                    self.stop_gonetem()
+                except Exception:
+                    logging.exception(
+                        "Failed to clean up GoNetEm after fast startup failure"
+                    )
+            raise

@@ -646,3 +646,205 @@ def test_keyboard_interrupt_stops_active_flows_without_blocking_on_join(tmp_path
 
     assert stop_called is True
     assert not any(t is not None and t > 10.0 for t in join_timeouts)
+
+
+def test_cooperative_stop_during_startup_cleans_up_and_skips_connectivity(tmp_path):
+    from threading import Event
+
+    stop = Event()
+
+    class Topology(_FakeTopology):
+        def start_gonetem(self):
+            super().start_gonetem()
+            stop.set()
+
+        def connectivity_matrix(self):
+            self.calls.append(("connectivity",))
+            raise AssertionError("a cancelled run must skip connectivity")
+
+    topology = Topology()
+    scenario = Scenario(
+        name="cancel",
+        topology="test_topology.json",
+        duration_s=3,
+        connectivity=True,
+    )
+    phases = []
+    result = ExperimentRunner(scenario, topology_factory=lambda *_: topology).run(
+        tmp_path / "run",
+        stop=stop,
+        on_progress=lambda update: phases.append(update.phase),
+    )
+
+    assert result.cancelled is True
+    assert result.errors == []
+    assert phases == ["preparing", "starting", "finalizing"]
+    assert topology.calls == [("start",), ("stop",), ("stop_gonetem",)]
+    assert (result.run_dir / "report.md").is_file()
+    assert not (result.run_dir / "connectivity.json").exists()
+
+
+def test_cooperative_stop_wakes_paced_run_and_reports_cleanup_error(tmp_path):
+    from threading import Event, Timer
+
+    stop = Event()
+
+    class Topology(_FakeTopology):
+        def stop_gonetem(self):
+            raise RuntimeError("close failed")
+
+    topology = Topology()
+    scenario = Scenario(
+        name="cancel-paced", topology="test_topology.json", duration_s=1, tick_s=1
+    )
+    phases = []
+    timer = Timer(0.05, stop.set)
+
+    def progress(update):
+        phases.append(update.phase)
+        if update.phase == "running" and not timer.is_alive():
+            timer.start()
+
+    try:
+        result = ExperimentRunner(scenario, topology_factory=lambda *_: topology).run(
+            tmp_path / "run", realtime=True, stop=stop, on_progress=progress
+        )
+    finally:
+        timer.cancel()
+        if timer.ident is not None:
+            timer.join()
+
+    assert result.cancelled
+    assert topology.current_time_step == 0
+    assert result.errors == ["stopping GoNetEm failed: close failed"]
+    assert phases[:4] == ["preparing", "starting", "addressing", "running"]
+    assert phases[-1] == "finalizing"
+
+
+def test_realtime_waits_before_ticking_and_applies_initial_events_before_traffic(
+    tmp_path, monkeypatch
+):
+    topology = _FakeTopology()
+    scenario = _scenario(
+        tmp_path,
+        duration_s=1,
+        traffic=[{"src": "Gnd0", "dst": "Gnd1", "tool": "ping"}],
+        events=[
+            {"at_s": 0, "action": "node_restart", "src": "Sat0"},
+            {"at_s": 1, "action": "node_restart", "src": "Sat1"},
+        ],
+    )
+    monkeypatch.setattr(
+        "satgonetem.experiment.runner.time.sleep",
+        lambda seconds: topology.calls.append(("wait",)),
+    )
+    runner = ExperimentRunner(scenario, topology_factory=lambda *_: topology)
+
+    result = runner.run(tmp_path / "run", realtime=True)
+
+    assert not result.errors
+    assert topology.calls.index(("restart", "Sat0")) < topology.calls.index(
+        ("ping", "Gnd0", "Gnd1", 10)
+    )
+    assert topology.calls.index(("wait",)) < topology.calls.index(("restart", "Sat1"))
+
+
+def test_partial_final_tick_does_not_run_actions_after_duration(tmp_path):
+    topology = _FakeTopology()
+    scenario = _scenario(
+        tmp_path,
+        duration_s=1.5,
+        events=[
+            {"at_s": 1.25, "action": "node_restart", "src": "Sat0"},
+            {"at_s": 1.75, "action": "node_restart", "src": "Sat1"},
+        ],
+        traffic=[{"src": "Gnd0", "dst": "Gnd1", "tool": "ping", "start_s": 1.75}],
+    )
+    runner = ExperimentRunner(scenario, topology_factory=lambda *_: topology)
+
+    result = runner.run(tmp_path / "run", realtime=False)
+
+    assert not result.errors
+    assert ("restart", "Sat0") in topology.calls
+    assert ("restart", "Sat1") not in topology.calls
+    assert result.flows == []
+    assert topology.current_time_step == 1
+
+
+def test_overlapping_outages_restore_at_latest_end():
+    events = (
+        EventSpec(2, "link_down", "Sat0", "Sat1", duration_s=5),
+        EventSpec(4, "link_down", "Sat1", "Sat0", duration_s=5),
+    )
+
+    expanded = ExperimentRunner._expand_events(events)
+
+    assert [(event.at_s, event.action) for event in expanded] == [
+        (2, "link_down"),
+        (4, "link_down"),
+        (9, "link_up"),
+    ]
+
+
+def test_explicit_link_up_cancels_pending_timed_restore():
+    events = (
+        EventSpec(2, "link_down", "Sat0", "Sat1", duration_s=5),
+        EventSpec(4, "link_up", "Sat1", "Sat0"),
+        EventSpec(5, "link_down", "Sat0", "Sat1"),
+    )
+
+    assert ExperimentRunner._expand_events(events) == list(events)
+
+
+def test_run_directory_creation_retries_concurrent_claim(tmp_path, monkeypatch):
+    requested = tmp_path / "run"
+    mkdir = Path.mkdir
+    racing = True
+
+    def create_with_contender(path, *args, **kwargs):
+        nonlocal racing
+        if path == requested and racing:
+            racing = False
+            mkdir(path)
+            (path / "manifest.yaml").write_text("another run")
+        return mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", create_with_contender)
+    runner = ExperimentRunner(_scenario(tmp_path))
+
+    result = runner.run(requested, dry_run=True)
+
+    assert result.run_dir == tmp_path / "run_1"
+    assert (requested / "manifest.yaml").read_text() == "another run"
+
+
+def test_cooperative_stop_during_flow_join_stops_flow_before_backend(tmp_path):
+    from threading import Event
+
+    stop = Event()
+
+    class Flow(_FakeFlow):
+        def join(self, timeout=None):
+            assert 0 < timeout <= 0.2
+            stop.set()
+
+        def stop(self):
+            self._alive = False
+            topology.calls.append(("stop_flow",))
+
+    class Topology(_FakeTopology):
+        def ping(self, source, destination, config):
+            self.flow = Flow(source, destination)
+            self.flow._alive = True
+            return [self.flow]
+
+    topology = Topology()
+    scenario = _scenario(tmp_path, duration_s=1, events=[])
+    result = ExperimentRunner(scenario, topology_factory=lambda *_: topology).run(
+        tmp_path / "run", realtime=False, stop=stop
+    )
+
+    assert result.cancelled
+    assert result.errors == []
+    assert result.flows[0]["error"] == "flow stopped on request"
+    assert topology.calls[-3:] == [("stop_flow",), ("stop",), ("stop_gonetem",)]

@@ -364,8 +364,9 @@ Both families are attempted even if one raises, and failures are re-raised
 after both attempts. It returns the elapsed seconds.
 
 `fast_start(routing_method="static")` is `start_gonetem()` +
-`set_ip_addresses()` + `init_routing()` in one call. It does **not** start the
-simulation loop.
+`set_ip_addresses()` + `init_routing()` in one call. Call `start()` to run the
+simulation loop. Fast startup raises if address assignment or routing
+initialization fails and attempts to close any GoNetEm project it just opened.
 
 ## TopologySyncMixin
 
@@ -421,6 +422,9 @@ returns a statistics dictionary with these keys:
 | Update | `update_time_total`, `update_time_wall`, `update_time_per_link` |
 | Delete | `delete_time_total`, `delete_time_wall`, `delete_time_per_link` |
 | Side output | `links_to_add` |
+
+The add, update, and delete counters track operations selected for processing.
+Tick diagnostics label these as attempts and report update failures separately.
 
 Update semantics:
 
@@ -627,6 +631,9 @@ routes, or qdiscs; reapply them before resuming traffic. `capture_interface` ass
 GoNetEm frames pcap bytes in `CaptureSrvMsg.STDOUT` and always applies a
 deadline. See [Network Launchers](launchers.md#backend-controls) for the
 backend-level contract and unverified server semantics.
+
+`set_link_state()` refreshes initialized routing after committing the interface
+state. If the refresh raises, the new interface state remains applied.
 
 `link.admin_up` and the persisted `disabled`/`is_active` flags survive a
 runtime-state save and are applied to the manager and its interfaces on load.
