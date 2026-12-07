@@ -259,6 +259,9 @@ class BackendControlMixin:
         The backend calls are made before any local state is committed. If
         either endpoint RPC fails, the previous ``admin_up``/interface state is
         left untouched and the exception is re-raised.
+
+        Routing is refreshed after the interface state is committed. A routing
+        refresh error propagates with the new interface state still applied.
         """
         up = validate_admin_up(up)
         with ensure_simulation_lock(self):
@@ -298,6 +301,7 @@ class BackendControlMixin:
             active = bool(link.is_active and link.admin_up)
             for _node, interface in pairs:
                 interface.is_active = active
+            self._update_routing_after_link_changes([])
 
     # ------------------------------------------------------------------
     # Capture, status, snapshot

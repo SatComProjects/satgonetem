@@ -414,3 +414,17 @@ def test_failed_start_gonetem_clears_runtime_handles_when_force_close_succeeds()
     assert sat.container_pid is None
     assert sat.grpc_client is None
     assert sat.project_id is None
+
+
+@pytest.mark.parametrize("start_result", [(1.0, 2.0), None])
+def test_fast_start_raises_and_closes_only_new_backend_when_routing_fails(start_result):
+    topology = DummyTopology()
+    topology.start_gonetem = MagicMock(return_value=start_result)
+    topology.set_ip_addresses = MagicMock()
+    topology.init_routing = MagicMock(return_value=-1.0)
+    topology.stop_gonetem = MagicMock()
+
+    with pytest.raises(RuntimeError, match="Routing initialization failed"):
+        topology.fast_start("static")
+
+    assert topology.stop_gonetem.call_count == int(start_result is not None)

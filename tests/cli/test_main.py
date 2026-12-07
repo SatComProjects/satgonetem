@@ -288,3 +288,14 @@ def test_check_server_strips_brackets_for_ipv6_literal(monkeypatch):
     check = _check_server("[::1]:10110")
     assert check.ok is True
     assert seen == [("::1", 10110)]
+
+
+def test_dry_run_rejects_missing_topology(tmp_path, capsys):
+    scenario = tmp_path / "scenario.yaml"
+    missing = tmp_path / "missing.json"
+    scenario.write_text(f"name: demo\ntopology: {missing}\nduration_s: 2\n")
+
+    assert (
+        main(["run", str(scenario), "--out", str(tmp_path / "run"), "--dry-run"]) == 2
+    )
+    assert str(missing) in capsys.readouterr().err
