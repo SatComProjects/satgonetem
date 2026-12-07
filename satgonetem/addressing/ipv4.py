@@ -30,7 +30,7 @@ import heapq
 import ipaddress
 import threading
 from collections.abc import Hashable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 
 __all__ = [
@@ -207,6 +207,19 @@ def _block_size(block_prefix_len: int) -> int:
     return 1 << (32 - block_prefix_len)
 
 
+def _link_is_reversed(
+    link_key: Hashable, allocated: tuple[int, int], requested: tuple[int, int]
+) -> bool:
+    if requested == allocated:
+        return False
+    if requested == allocated[::-1]:
+        return True
+    raise AddressPlanError(
+        f"Link {link_key!r} is already allocated to endpoints {allocated}, "
+        f"not {requested}"
+    )
+
+
 class Ipv4AddressPlan:
     """Allocate loopbacks and point-to-point /31s from private node blocks.
 
@@ -294,7 +307,7 @@ class Ipv4AddressPlan:
         self._nodes: dict[int, NodeAddress] = {}
         self._next_node_slot: dict[NodeKind, int] = {kind: 0 for kind in self._pools}
         self._owner_slots: dict[int, _OwnerSlots] = {}
-        self._links: dict[Hashable, LinkAddress] = {}
+        self._links: dict[Hashable, tuple[tuple[int, int], LinkAddress]] = {}
 
     # ------------------------------------------------------------------
     # Node blocks
@@ -387,11 +400,19 @@ class Ipv4AddressPlan:
         The owner is selected by :attr:`NodeKind.priority` and then by the
         lower node ID.  The lower-priority endpoint always receives the lower
         address of the /31, making the result independent of link orientation.
+        The returned fields follow the requested source and target order.
+        Reusing a key for different endpoints raises :class:`AddressPlanError`.
         """
+        endpoints = (source_id, target_id)
         with self._lock:
             existing = self._links.get(link_key)
             if existing is not None:
-                return existing
+                allocated, address = existing
+                if _link_is_reversed(link_key, allocated, endpoints):
+                    return replace(
+                        address, source=address.target, target=address.source
+                    )
+                return address
 
             source = self.node_address(source_id)
             target = self.node_address(target_id)
@@ -430,26 +451,29 @@ class Ipv4AddressPlan:
                 source=ipaddress.IPv4Interface(f"{source_ip}/31"),
                 target=ipaddress.IPv4Interface(f"{target_ip}/31"),
             )
-            self._links[link_key] = address
+            self._links[link_key] = (endpoints, address)
             return address
 
     def release_link(self, link_key: Hashable) -> None:
         """Release a link's /31 slot, if it was allocated."""
         with self._lock:
-            address = self._links.pop(link_key, None)
-            if address is None:
+            existing = self._links.pop(link_key, None)
+            if existing is None:
                 return
+            _, address = existing
             owner_slots = self._owner_slots.get(address.owner_id)
             if owner_slots is not None:
                 owner_slots.release(address.slot)
 
     def link_address(self, link_key: Hashable) -> LinkAddress | None:
-        """Return an already-allocated link address, or ``None``."""
-        return self._links.get(link_key)
+        """Return an allocated address in its original orientation, or ``None``."""
+        existing = self._links.get(link_key)
+        return existing[1] if existing is not None else None
 
     def link_addresses(self) -> tuple[LinkAddress, ...]:
         """Return all allocated link addresses in allocation order."""
-        return tuple(self._links.values())
+        with self._lock:
+            return tuple(address for _, address in self._links.values())
 
     # ------------------------------------------------------------------
     # Introspection
