@@ -715,6 +715,7 @@ def test_cooperative_stop_wakes_paced_run_and_reports_cleanup_error(tmp_path):
             timer.join()
 
     assert result.cancelled
+    assert topology.current_time_step == 0
     assert result.errors == ["stopping GoNetEm failed: close failed"]
     assert phases[:4] == ["preparing", "starting", "addressing", "running"]
     assert phases[-1] == "finalizing"
@@ -815,3 +816,35 @@ def test_run_directory_creation_retries_concurrent_claim(tmp_path, monkeypatch):
 
     assert result.run_dir == tmp_path / "run_1"
     assert (requested / "manifest.yaml").read_text() == "another run"
+
+
+def test_cooperative_stop_during_flow_join_stops_flow_before_backend(tmp_path):
+    from threading import Event
+
+    stop = Event()
+
+    class Flow(_FakeFlow):
+        def join(self, timeout=None):
+            assert 0 < timeout <= 0.2
+            stop.set()
+
+        def stop(self):
+            self._alive = False
+            topology.calls.append(("stop_flow",))
+
+    class Topology(_FakeTopology):
+        def ping(self, source, destination, config):
+            self.flow = Flow(source, destination)
+            self.flow._alive = True
+            return [self.flow]
+
+    topology = Topology()
+    scenario = _scenario(tmp_path, duration_s=1, events=[])
+    result = ExperimentRunner(scenario, topology_factory=lambda *_: topology).run(
+        tmp_path / "run", realtime=False, stop=stop
+    )
+
+    assert result.cancelled
+    assert result.errors == []
+    assert result.flows[0]["error"] == "flow stopped on request"
+    assert topology.calls[-3:] == [("stop_flow",), ("stop",), ("stop_gonetem",)]
