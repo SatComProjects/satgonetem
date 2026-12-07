@@ -1,0 +1,3 @@
+[submodule "gonetem"]
+	path = gonetem
+	url = https://github.com/SatComProjects/gonetem

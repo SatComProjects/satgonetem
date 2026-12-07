@@ -111,9 +111,10 @@ key = frozenset({"Gnd1", "Sat0"})       # any hashable key works
 address = plan.allocate_link(key, source_id=1, target_id=0)
 ```
 
-`allocate_link()` is idempotent per `link_key`: the first call allocates a
-slot, later calls return the same `LinkAddress`. A self-link raises
-`AddressPlanError`.
+The first `allocate_link()` call for a key allocates a slot. Later calls reuse
+the slot and return addresses in the requested endpoint order. Looking up
+the key with `link_address()` returns the original orientation. Self-links
+and reusing an existing key with different endpoints raise `AddressPlanError`.
 
 ### Ownership
 

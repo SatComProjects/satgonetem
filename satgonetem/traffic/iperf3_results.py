@@ -51,14 +51,19 @@ class Iperf3Results:
             config: The Iperf3Config instance used to produce this result.
 
         Raises:
-            ValueError: If raw_json is empty or cannot be parsed as JSON.
+            ValueError: If raw_json is invalid or reports an iperf3 error.
         """
         if not raw_json or not raw_json.strip():
             raise ValueError("iperf3 returned empty output; the flow may have failed.")
         try:
-            self._data: dict = json.loads(raw_json)
+            data = json.loads(raw_json)
         except json.JSONDecodeError as exc:
             raise ValueError(f"Failed to parse iperf3 JSON output: {exc}") from exc
+        if not isinstance(data, dict):
+            raise ValueError("iperf3 output must be a JSON object")
+        if "error" in data:
+            raise ValueError(f"iperf3 reported an error: {data['error']}")
+        self._data: dict = data
 
         self._config = config
         self._protocol: str = str(

@@ -427,7 +427,7 @@ class TopologySyncMixin:
             ):
                 parts = [
                     f"Link operations ({self.routing} routing) -",
-                    f"Added: {link_stats['added_count']}",
+                    f"Add attempts: {link_stats['added_count']}",
                 ]
                 if link_stats["added_count"] > 0:
                     parts.append(
@@ -435,20 +435,22 @@ class TopologySyncMixin:
                         f"wall: {link_stats['add_time_wall'] * 1000:.2f}ms, "
                         f"per-link: {link_stats['add_time_per_link'] * 1000:.4f}ms)"
                     )
-                parts.append(f"Updated: {link_stats['updated_count']}")
+                parts.append(f"Update attempts: {link_stats['updated_count']}")
                 if link_stats["updated_count"] > 0:
                     parts.append(
                         f"(sum: {link_stats['update_time_total'] * 1000:.2f}ms, "
                         f"wall: {link_stats['update_time_wall'] * 1000:.2f}ms, "
                         f"per-link: {link_stats['update_time_per_link'] * 1000:.4f}ms)"
                     )
-                parts.append(f"Deleted: {link_stats['deleted_count']}")
+                parts.append(f"Delete attempts: {link_stats['deleted_count']}")
                 if link_stats["deleted_count"] > 0:
                     parts.append(
                         f"(sum: {link_stats['delete_time_total'] * 1000:.2f}ms, "
                         f"wall: {link_stats['delete_time_wall'] * 1000:.2f}ms, "
                         f"per-link: {link_stats['delete_time_per_link'] * 1000:.4f}ms)"
                     )
+                if link_stats.get("update_error_count"):
+                    parts.append(f"Update failures: {link_stats['update_error_count']}")
                 logging.info(" ".join(parts))
 
             self._sync_interfaces_and_links()

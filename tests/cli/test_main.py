@@ -293,3 +293,14 @@ def test_check_server_strips_brackets_for_ipv6_literal(monkeypatch):
 def test_tui_parser_passes_optional_scenario():
     parsed = build_parser().parse_args(["tui", "scenario.yaml"])
     assert parsed.scenario == Path("scenario.yaml")
+
+
+def test_dry_run_rejects_missing_topology(tmp_path, capsys):
+    scenario = tmp_path / "scenario.yaml"
+    missing = tmp_path / "missing.json"
+    scenario.write_text(f"name: demo\ntopology: {missing}\nduration_s: 2\n")
+
+    assert (
+        main(["run", str(scenario), "--out", str(tmp_path / "run"), "--dry-run"]) == 2
+    )
+    assert str(missing) in capsys.readouterr().err

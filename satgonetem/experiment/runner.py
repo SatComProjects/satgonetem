@@ -80,17 +80,27 @@ class ExperimentRunner:
     @staticmethod
     def _expand_events(events: tuple[EventSpec, ...]) -> list[EventSpec]:
         expanded: list[EventSpec] = []
-        for event in events:
+        pending_up: dict[frozenset[str | None], EventSpec] = {}
+        for event in sorted(events, key=lambda value: value.at_s):
             expanded.append(event)
+            if event.action not in {"link_down", "link_up"}:
+                continue
+            key = frozenset((event.src, event.dst))
+            previous = pending_up.pop(key, None)
+            if previous is not None and previous.at_s < event.at_s:
+                expanded.append(previous)
+                previous = None
             if event.action == "link_down" and event.duration_s > 0:
-                expanded.append(
-                    EventSpec(
-                        at_s=event.at_s + event.duration_s,
-                        action="link_up",
-                        src=event.src,
-                        dst=event.dst,
-                    )
+                end = event.at_s + event.duration_s
+                if previous is not None:
+                    end = max(end, previous.at_s)
+                pending_up[key] = EventSpec(
+                    at_s=end,
+                    action="link_up",
+                    src=event.src,
+                    dst=event.dst,
                 )
+        expanded.extend(pending_up.values())
         return sorted(expanded, key=lambda value: value.at_s)
 
     def _resolve_topology(self) -> Path:
@@ -104,6 +114,8 @@ class ExperimentRunner:
         for candidate in candidates:
             if candidate.is_file():
                 return candidate
+        if raw.name != topology:
+            raise FileNotFoundError(f"Topology file not found: {topology}")
         return Path(resolve_topology(topology))
 
     def validate(self) -> None:
@@ -144,14 +156,14 @@ class ExperimentRunner:
         else:
             stamp = self._now().strftime("%Y%m%dT%H%M%SZ")
             root = Path("runs") / f"{self.scenario.name}_{stamp}"
-        if root.exists() and any(root.iterdir()):
-            for index in range(1, 10_000):
-                candidate = root.with_name(f"{root.name}_{index}")
-                if not candidate.exists():
-                    root = candidate
-                    break
-        root.mkdir(parents=True, exist_ok=True)
-        return root
+        for index in range(10_000):
+            candidate = root if index == 0 else root.with_name(f"{root.name}_{index}")
+            try:
+                candidate.mkdir(parents=True)
+            except FileExistsError:
+                continue
+            return candidate
+        raise FileExistsError(f"No unused run directory available for {root}")
 
     @staticmethod
     def _sim_time(topology: Any, tick_s: int) -> float:
@@ -474,6 +486,8 @@ class ExperimentRunner:
         self._errors = []
         self._started_backend = False
 
+        if dry_run:
+            self.validate()
         run_dir = self._output_dir(output_dir)
         manifest = self.scenario.to_dict()
         topology_value = manifest.get("topology")
@@ -594,36 +608,46 @@ class ExperimentRunner:
                 notify("running", sample=samples[-1] if samples else None)
                 check_stop()
 
-                self._start_traffic(topology, 0.0, live)
+                t0 = time.monotonic()
                 if live:
                     self._apply_events(topology, 0.0)
-                t0 = time.monotonic()
-                steps = 0
+                self._start_traffic(topology, 0.0, live)
+                sim_s = self._sim_time(topology, self.scenario.tick_s)
+                initial_sim_s = sim_s
+                end_s = self.scenario.duration_s
 
-                while True:
+                while sim_s < end_s:
                     check_stop()
-                    sim_s = self._sim_time(topology, self.scenario.tick_s)
-                    if sim_s >= self.scenario.duration_s:
-                        break
-                    topology.next_step()
-                    steps += 1
-                    sim_s = self._sim_time(topology, self.scenario.tick_s)
-                    check_stop()
-                    if live:
-                        self._apply_events(topology, sim_s)
-                    self._start_traffic(topology, sim_s, live)
-                    if sim_s - last_sample_s >= self.scenario.metrics_interval_s:
-                        self._sample(collector, writer, samples)
-                        last_sample_s = sim_s
-                    notify("running", sim_s, sample=samples[-1] if samples else None)
+                    next_tick_s = sim_s + self.scenario.tick_s
+                    deadline_s = min(next_tick_s, end_s)
                     if realtime:
-                        target = t0 + steps * self.scenario.tick_s
+                        target = t0 + (deadline_s - initial_sim_s)
                         delay = target - time.monotonic()
                         if delay > 0:
                             if stop is None:
                                 time.sleep(delay)
                             else:
                                 stop.wait(delay)
+                    check_stop()
+                    if next_tick_s <= end_s:
+                        topology.next_step()
+                        updated_s = self._sim_time(topology, self.scenario.tick_s)
+                        if updated_s <= sim_s:
+                            raise RuntimeError("Simulation tick did not advance time")
+                        sim_s = min(updated_s, end_s)
+                    else:
+                        sim_s = end_s
+                    check_stop()
+                    if live:
+                        self._apply_events(topology, sim_s)
+                    self._start_traffic(topology, sim_s, live)
+                    if (
+                        next_tick_s <= end_s
+                        and sim_s - last_sample_s >= self.scenario.metrics_interval_s
+                    ):
+                        self._sample(collector, writer, samples)
+                        last_sample_s = sim_s
+                    notify("running", sim_s, sample=samples[-1] if samples else None)
         except _RunCancelled:
             cancelled = True
         except Exception as exc:  # noqa: BLE001 - finalize artifacts first

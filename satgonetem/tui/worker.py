@@ -155,7 +155,6 @@ def run_worker(
         runner = ExperimentRunner(scenario)
         progress = _ProgressWriter(directory, scenario, mode)
         progress.publish()
-        runner.validate()
         result = runner.run(
             output_dir,
             live=mode == "live",

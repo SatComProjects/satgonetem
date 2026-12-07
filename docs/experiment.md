@@ -24,7 +24,8 @@ satgonetem report runs/001
   default `LEO` shell (6 planes × 11 satellites). `edit` opens an existing
   scenario in the same shell (defaults to the last created/edited scenario,
   then `scenario.yaml`). Neither command uses an external editor.
-- `run` starts a scenario. `--dry-run` validates and writes the manifest only.
+- `run` starts a scenario. `--dry-run` validates the scenario and resolves
+  any referenced topology before writing the manifest and empty run artifacts.
   `--offline` loads and samples the topology without starting containers.
 - `report` summarizes a run directory and prints the report path.
 
@@ -109,15 +110,18 @@ Generated stations are emulated as `Gnd<N>`, `Gnd<N+1>`, ... where `N` is the
 total satellite count.
 
 Validation rejects unknown fields, unsupported traffic tools, malformed event
-actions, and traffic with `tick_s != 1`. A link-down event is expanded into a
-matching link-up event when `duration_s > 0`.
+actions, and traffic with `tick_s != 1`. A link-down event with `duration_s > 0`
+schedules a link-up event. Overlapping timed outages on the same link restore
+it at the latest end time. An explicit link-up or an indefinite link-down
+cancels a pending automatic restoration.
 
 ### Event semantics
 
 - `link_down` / `link_up` set the link's local admin state and call
   `NodeSetIfState` on both endpoints. The topology's satcom-derived
   `is_active` flag is left untouched, and `Link.admin_up` prevents later ticks
-  from overwriting the interface state.
+  from overwriting the interface state. Initialized routing is refreshed
+  after each state change.
 - `impairment` updates loss/jitter and marks the link for a backend update.
 - `node_restart` calls the raw GoNetEm `NodeRestart` RPC and clears the
   cached container/PID. Addresses, routes, and qdiscs must be reconfigured
@@ -131,9 +135,15 @@ runner fast-forwards. `tick_s` must be 1 when traffic is present because
 `FlowScheduler` and the traffic tools use wall-clock durations. Sub-second ticks
 and deterministic replay are not part of this pass.
 
+The runner applies events before starting traffic at the same tick, including
+at time zero. Real-time runs wait for each tick's deadline before updating
+the topology. A fractional final interval dispatches actions through
+`duration_s` against the last full topology tick.
+
 ## Run artifacts
 
-Each run directory contains:
+Each run gets a new directory. If its requested or generated path already
+exists, the runner tries a numbered suffix. Each run directory contains:
 
 | File | Contents |
 |---|---|

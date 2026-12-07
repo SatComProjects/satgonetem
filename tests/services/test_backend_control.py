@@ -30,6 +30,7 @@ class _ControlHost(BackendControlMixin):
         self.stop_calls = []
         self.lock_free_during_stop = None
         self._simulation_lock = threading.RLock()
+        self._update_routing_after_link_changes = MagicMock()
 
     def add_satellite(self, name="Sat0"):
         node = make_satellite(name)
@@ -562,3 +563,17 @@ def test_set_link_impairment_requires_update_links_capability():
         host.set_link_impairment(link, loss_percent=1.0)
 
     assert link.to_update is True
+
+
+def test_set_link_state_refreshes_routes_after_committing_admin_state():
+    link, _, _ = _link_with_interfaces()
+    host = _ControlHost(SimpleNamespace(set_interface_state=MagicMock()))
+    admin_states = []
+    host._update_routing_after_link_changes = lambda _: admin_states.append(
+        link.admin_up
+    )
+
+    host.set_link_state(link, False)
+    host.set_link_state(link, True)
+
+    assert admin_states == [False, True]
