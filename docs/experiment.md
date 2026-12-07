@@ -185,3 +185,35 @@ unbounded by default so the legacy API keeps working for large topologies; pass
 - No deterministic seed/replay, pause/resume, or Prometheus endpoint yet.
 - Capture and snapshot are exposed as raw backend controls; they are not
   integrated into the runner.
+
+## Experiment terminal console
+
+Install the optional interface with `uv sync --extra tui` from the checkout
+or `pip install 'satgonetem[tui]'` from a distribution. Launch it with
+`satgonetem tui [scenario.yaml]`. Open an existing scenario or use
+`/new PATH` for the default Walker constellation. The experiment pane
+shows a summary above the YAML editor. Use `/validate` to check the draft
+and topology reference, then `/save` or Ctrl+S to write it. The editor
+preserves the YAML you enter, including comments and relative references.
+
+Enter `/run dry` to validate and write run artifacts without loading the
+topology, `/run offline` to load and sample without containers, or `/run live`
+to check the host and start GoNetEm. An optional output path follows the
+mode. Quote paths containing spaces. Press F1 for commands, Ctrl+P to
+focus the command bar, or F6 to switch between experiment and health panes.
+
+The health pane shows the run phase, latest link counts, GoNetEm-reported
+running nodes and interface state, address application, and routing
+initialization. During a live run use `/node Sat0` for a one-time Docker
+check of a node's container state, installed addresses, and IPv4 routes.
+This check requires the Docker CLI and the `ip` command in the container.
+Observation ages reflect when the values were read. Routing initialization
+indicates that setup returned successfully. Use installed-route inspection
+or the connectivity results to check forwarding separately.
+
+Use `/stop` to request cancellation or `/quit` to stop and then exit.
+A stop takes effect between backend operations and wakes paced simulation
+waits. An operation already in progress, such as project startup or the
+final connectivity matrix, finishes before cleanup can proceed. Review
+cleanup or worker errors in the health pane and use `/report` to read the
+latest run report.

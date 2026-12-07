@@ -646,3 +646,75 @@ def test_keyboard_interrupt_stops_active_flows_without_blocking_on_join(tmp_path
 
     assert stop_called is True
     assert not any(t is not None and t > 10.0 for t in join_timeouts)
+
+
+def test_cooperative_stop_during_startup_cleans_up_and_skips_connectivity(tmp_path):
+    from threading import Event
+
+    stop = Event()
+
+    class Topology(_FakeTopology):
+        def start_gonetem(self):
+            super().start_gonetem()
+            stop.set()
+
+        def connectivity_matrix(self):
+            self.calls.append(("connectivity",))
+            raise AssertionError("a cancelled run must skip connectivity")
+
+    topology = Topology()
+    scenario = Scenario(
+        name="cancel",
+        topology="test_topology.json",
+        duration_s=3,
+        connectivity=True,
+    )
+    phases = []
+    result = ExperimentRunner(scenario, topology_factory=lambda *_: topology).run(
+        tmp_path / "run",
+        stop=stop,
+        on_progress=lambda update: phases.append(update.phase),
+    )
+
+    assert result.cancelled is True
+    assert result.errors == []
+    assert phases == ["preparing", "starting", "finalizing"]
+    assert topology.calls == [("start",), ("stop",), ("stop_gonetem",)]
+    assert (result.run_dir / "report.md").is_file()
+    assert not (result.run_dir / "connectivity.json").exists()
+
+
+def test_cooperative_stop_wakes_paced_run_and_reports_cleanup_error(tmp_path):
+    from threading import Event, Timer
+
+    stop = Event()
+
+    class Topology(_FakeTopology):
+        def stop_gonetem(self):
+            raise RuntimeError("close failed")
+
+    topology = Topology()
+    scenario = Scenario(
+        name="cancel-paced", topology="test_topology.json", duration_s=1, tick_s=1
+    )
+    phases = []
+    timer = Timer(0.05, stop.set)
+
+    def progress(update):
+        phases.append(update.phase)
+        if update.phase == "running" and not timer.is_alive():
+            timer.start()
+
+    try:
+        result = ExperimentRunner(scenario, topology_factory=lambda *_: topology).run(
+            tmp_path / "run", realtime=True, stop=stop, on_progress=progress
+        )
+    finally:
+        timer.cancel()
+        if timer.ident is not None:
+            timer.join()
+
+    assert result.cancelled
+    assert result.errors == ["stopping GoNetEm failed: close failed"]
+    assert phases[:4] == ["preparing", "starting", "addressing", "running"]
+    assert phases[-1] == "finalizing"

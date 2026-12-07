@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
-import os
-import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Event
 from typing import Any
 
 import yaml
@@ -23,27 +21,16 @@ from satgonetem.telemetry import (
     build_report,
     write_json,
 )
+from satgonetem.telemetry.writers import write_text_atomic
 
+from .progress import RunPhase, RunProgress
 from .scenario import EventSpec, Scenario, TrafficSpec
 
 __all__ = ["ExperimentRunner", "RunResult"]
 
 
-def _write_text_atomic(path: str | Path, text: str) -> Path:
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(
-        prefix=f".{target.name}.", dir=str(target.parent)
-    )
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        os.replace(temporary, target)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(temporary)
-        raise
-    return target
+class _RunCancelled(Exception):
+    """The supervisor requested a stop at a safe checkpoint."""
 
 
 @dataclass
@@ -55,6 +42,7 @@ class RunResult:
     samples: list[dict[str, Any]] = field(default_factory=list)
     flows: list[dict[str, Any]] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    cancelled: bool = False
 
 
 class ExperimentRunner:
@@ -117,6 +105,11 @@ class ExperimentRunner:
             if candidate.is_file():
                 return candidate
         return Path(resolve_topology(topology))
+
+    def validate(self) -> None:
+        """Resolve the scenario's topology reference without loading it."""
+        if self.scenario.topology is not None:
+            self._resolve_topology()
 
     def _load_topology(self) -> Any:
         from satgonetem.services.topology_satcom import NetworkConfig, TopologyManager
@@ -277,7 +270,11 @@ class ExperimentRunner:
         self._errors.append(message)
 
     def _collect_flows(
-        self, timeout_s: float = 300.0, *, interrupted: bool = False
+        self,
+        timeout_s: float = 300.0,
+        *,
+        interrupted: bool = False,
+        stop: Event | None = None,
     ) -> list[dict[str, Any]]:
         collected: list[dict[str, Any]] = []
         for flow in self._flows:
@@ -289,41 +286,48 @@ class ExperimentRunner:
                 "tool": type(flow).__name__,
                 "error": None,
             }
-            stop = getattr(flow, "stop", None)
+            stop_handler = getattr(flow, "stop", None)
             stopped = False
 
-            def stop_flow(stop: Any = stop) -> None:
+            def stop_flow(stop_handler: Any = stop_handler) -> None:
                 nonlocal stopped
-                if stopped or not callable(stop):
+                if stopped or not callable(stop_handler):
                     return
                 stopped = True
-                stop()
+                stop_handler()
 
+            cancelled_flow = False
             try:
-                if interrupted:
-                    if getattr(flow, "is_alive", lambda: False)():
-                        stop_flow()
+                is_alive = getattr(flow, "is_alive", lambda: False)
+                join = getattr(flow, "join", None)
+                if not interrupted and callable(join):
+                    if stop is None:
+                        join(timeout=timeout_s)
+                    else:
+                        deadline = time.monotonic() + timeout_s
+                        while not stop.is_set():
+                            remaining = deadline - time.monotonic()
+                            if remaining <= 0:
+                                break
+                            join(timeout=min(remaining, 0.2))
+                            if not is_alive():
+                                break
+
+                if is_alive():
+                    cancelled_flow = stop is not None and stop.is_set()
+                    stop_flow()
+                    if cancelled_flow:
+                        entry["error"] = "flow stopped on request"
+                    elif interrupted:
                         entry["error"] = "flow stopped due to interruption"
                     else:
-                        result = flow.results()
-                        to_json = getattr(result, "to_json", None)
-                        entry["result"] = (
-                            to_json() if callable(to_json) else repr(result)
-                        )
-                else:
-                    join = getattr(flow, "join", None)
-                    if callable(join):
-                        join(timeout=timeout_s)
-                    if getattr(flow, "is_alive", lambda: False)():
-                        stop_flow()
                         entry["error"] = "flow did not finish before the timeout"
-                    else:
-                        result = flow.results()
-                        to_json = getattr(result, "to_json", None)
-                        entry["result"] = (
-                            to_json() if callable(to_json) else repr(result)
-                        )
+                else:
+                    result = flow.results()
+                    to_json = getattr(result, "to_json", None)
+                    entry["result"] = to_json() if callable(to_json) else repr(result)
             except Exception as exc:  # noqa: BLE001 - one flow must not abort
+                cancelled_flow = False
                 entry["error"] = str(exc)
             finally:
                 # A failed join still leaves a command/thread that must be
@@ -336,7 +340,7 @@ class ExperimentRunner:
                         logging.warning(stop_error)
                         entry["stop_error"] = stop_error
                         entry["error"] = f"{entry['error']}; {stop_error}"
-            if entry["error"]:
+            if entry["error"] and not cancelled_flow:
                 self._record_error(
                     f"flow {entry['source']}->{entry['destination']}: {entry['error']}"
                 )
@@ -383,9 +387,10 @@ class ExperimentRunner:
         live: bool,
         *,
         interrupted: bool = False,
+        stop: Event | None = None,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         try:
-            flows = self._collect_flows(interrupted=interrupted)
+            flows = self._collect_flows(interrupted=interrupted, stop=stop)
         except Exception as exc:  # noqa: BLE001 - artifacts must still be written
             self._record_error(f"collecting flow results failed: {exc}")
             flows = []
@@ -393,7 +398,13 @@ class ExperimentRunner:
             write_json(run_dir / "flows.json", flows)
         except Exception as exc:  # noqa: BLE001 - report what can be written
             self._record_error(f"writing flows.json failed: {exc}")
-        if live and topology is not None and self.scenario.connectivity:
+        if (
+            live
+            and topology is not None
+            and self.scenario.connectivity
+            and not interrupted
+            and (stop is None or not stop.is_set())
+        ):
             try:
                 matrix = topology.connectivity_matrix()
                 write_json(run_dir / "connectivity.json", matrix.to_dict())
@@ -431,6 +442,9 @@ class ExperimentRunner:
         live: bool = True,
         dry_run: bool = False,
         realtime: bool | None = None,
+        on_progress: Callable[[RunProgress], None] | None = None,
+        stop: Event | None = None,
+        before_start: Callable[[str], None] | None = None,
     ) -> RunResult:
         """Run the scenario and write artifacts.
 
@@ -444,6 +458,9 @@ class ExperimentRunner:
             realtime: Pace ticks at ``tick_s`` wall-clock seconds. Defaults to
                 True for a live run with traffic, so flow durations and
                 simulation ticks share a time base. Tests pass False.
+            on_progress: Observe lifecycle phases and completed simulation ticks.
+            stop: Request cooperative cancellation between backend operations.
+            before_start: Check live prerequisites for the effective GoNetEm endpoint.
         """
         if realtime is None:
             realtime = bool(live and self.scenario.traffic)
@@ -470,11 +487,40 @@ class ExperimentRunner:
                     manifest["topology"] = str(candidate)
         manifest["run_dir"] = str(run_dir)
         manifest["started_at"] = self._now().isoformat()
-        _write_text_atomic(
+        write_text_atomic(
             run_dir / "manifest.yaml",
             yaml.safe_dump(manifest, sort_keys=False),
         )
 
+        def notify(
+            phase: RunPhase, sim_s: float = 0.0, *, sample: dict | None = None
+        ) -> None:
+            if on_progress is not None:
+                try:
+                    on_progress(
+                        RunProgress(
+                            phase,
+                            run_dir,
+                            sim_s,
+                            sample,
+                            backend=(
+                                topology
+                                if live
+                                and phase in {"addressing", "routing", "running"}
+                                else None
+                            ),
+                            ipv6_enabled=bool(getattr(topology, "ipv6_enabled", False)),
+                        )
+                    )
+                except Exception:
+                    logging.exception("Run progress observer failed")
+
+        def check_stop() -> None:
+            if stop is not None and stop.is_set():
+                raise _RunCancelled
+
+        topology = None
+        notify("preparing")
         if dry_run:
             (run_dir / "metrics.jsonl").write_text("", encoding="utf-8")
             write_json(run_dir / "flows.json", [])
@@ -484,37 +530,57 @@ class ExperimentRunner:
                 run_dir=run_dir,
                 summary=summary,
                 errors=list(self._errors),
+                cancelled=stop is not None and stop.is_set(),
             )
 
         samples: list[dict[str, Any]] = []
         flows: list[dict[str, Any]] = []
         try:
+            check_stop()
             topology = self._load_topology()
             topology.update_time = self.scenario.tick_s
             if hasattr(topology, "update_factor"):
                 topology.update_factor = 1.0
             collector = self._collector_factory(topology)
         except Exception as exc:  # noqa: BLE001 - persist a failed preparation
-            self._record_error(f"preparing the topology failed: {exc}")
+            cancelled = isinstance(exc, _RunCancelled)
+            if not cancelled:
+                self._record_error(f"preparing the topology failed: {exc}")
             (run_dir / "metrics.jsonl").write_text("", encoding="utf-8")
+            notify("finalizing")
             flows, summary = self._finalize_run(run_dir, None, live)
             return RunResult(
                 run_dir=run_dir,
                 summary=summary,
                 flows=flows,
                 errors=list(self._errors),
+                cancelled=cancelled,
             )
 
         interrupted: BaseException | None = None
+        cancelled = False
+        sim_s = 0.0
         try:
+            check_stop()
             if live:
+                if before_start is not None:
+                    before_start(topology.gonetem_server)
+                check_stop()
+                notify("starting")
+                check_stop()
                 # Mark the backend as started before the call so a startup
                 # failure still reaches _stop_backend() and retries any
                 # launcher retained by the lifecycle mixin.
                 self._started_backend = True
                 topology.start_gonetem()
+                check_stop()
+                notify("addressing")
+                check_stop()
                 topology.set_ip_addresses()
+                check_stop()
                 if self.scenario.routing:
+                    notify("routing")
+                    check_stop()
                     result = topology.init_routing(self.scenario.routing)
                     if isinstance(result, (int, float)) and result < 0:
                         raise RuntimeError(
@@ -525,6 +591,8 @@ class ExperimentRunner:
             with JsonlMetricsWriter(run_dir / "metrics.jsonl") as writer:
                 self._sample(collector, writer, samples)
                 last_sample_s = 0.0
+                notify("running", sample=samples[-1] if samples else None)
+                check_stop()
 
                 self._start_traffic(topology, 0.0, live)
                 if live:
@@ -533,30 +601,39 @@ class ExperimentRunner:
                 steps = 0
 
                 while True:
+                    check_stop()
                     sim_s = self._sim_time(topology, self.scenario.tick_s)
                     if sim_s >= self.scenario.duration_s:
                         break
                     topology.next_step()
                     steps += 1
                     sim_s = self._sim_time(topology, self.scenario.tick_s)
+                    check_stop()
                     if live:
                         self._apply_events(topology, sim_s)
                     self._start_traffic(topology, sim_s, live)
                     if sim_s - last_sample_s >= self.scenario.metrics_interval_s:
                         self._sample(collector, writer, samples)
                         last_sample_s = sim_s
+                    notify("running", sim_s, sample=samples[-1] if samples else None)
                     if realtime:
                         target = t0 + steps * self.scenario.tick_s
                         delay = target - time.monotonic()
                         if delay > 0:
-                            time.sleep(delay)
+                            if stop is None:
+                                time.sleep(delay)
+                            else:
+                                stop.wait(delay)
+        except _RunCancelled:
+            cancelled = True
         except Exception as exc:  # noqa: BLE001 - finalize artifacts first
             self._record_error(f"simulation failed: {exc}")
         except BaseException as exc:  # noqa: BLE001 - finalize before re-raising
             interrupted = exc
 
+        notify("finalizing", sim_s, sample=samples[-1] if samples else None)
         flows, summary = self._finalize_run(
-            run_dir, topology, live, interrupted=interrupted is not None
+            run_dir, topology, live, interrupted=interrupted is not None, stop=stop
         )
         result = RunResult(
             run_dir=run_dir,
@@ -564,6 +641,7 @@ class ExperimentRunner:
             samples=samples,
             flows=flows,
             errors=list(self._errors),
+            cancelled=cancelled or (stop is not None and stop.is_set()),
         )
         if interrupted is not None:
             raise interrupted

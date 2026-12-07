@@ -226,6 +226,7 @@ topology.stop_gonetem()  # remove containers, veth pairs, and qdiscs
 
 ```bash
 satgonetem doctor
+satgonetem tui scenario.yaml  # optional tui extra
 satgonetem summary topology_files/test_topology.json
 satgonetem create my-scenario
 satgonetem edit my-scenario.yaml

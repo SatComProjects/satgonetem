@@ -104,11 +104,22 @@ class GoNetEmControlMixin:
             detail = getattr(status, "error", "") or "server returned a non-OK status"
             raise RuntimeError(f"GoNetEmLauncher: {action} failed: {detail}")
 
-    def _unary_control(self, action: str, rpc_name: str, request: Any) -> Any:
+    def _unary_control(
+        self,
+        action: str,
+        rpc_name: str,
+        request: Any,
+        *,
+        timeout_s: float | None = None,
+    ) -> Any:
         """Call a unary control RPC, wrapping transport failures."""
         client, _request = self._control_context(action)
         try:
-            response = getattr(client, rpc_name)(request)
+            rpc = getattr(client, rpc_name)
+            if timeout_s is None:
+                response = rpc(request)
+            else:
+                response = rpc(request, timeout=self._validate_timeout(timeout_s))
         except grpc.RpcError as exc:
             raise RuntimeError(f"GoNetEmLauncher: {action} failed: {exc}") from exc
         self._require_ok(response.status, action)
@@ -230,11 +241,11 @@ class GoNetEmControlMixin:
             )
         return data
 
-    def get_backend_status(self) -> dict:
+    def get_backend_status(self, *, timeout_s: float | None = None) -> dict:
         """Return a JSON-serializable snapshot of the open project status."""
         action = "ProjectGetStatus"
         _client, request = self._control_context(action)
-        response = self._unary_control(action, action, request)
+        response = self._unary_control(action, action, request, timeout_s=timeout_s)
         return {
             "name": response.name,
             "id": response.id,

@@ -288,3 +288,8 @@ def test_check_server_strips_brackets_for_ipv6_literal(monkeypatch):
     check = _check_server("[::1]:10110")
     assert check.ok is True
     assert seen == [("::1", 10110)]
+
+
+def test_tui_parser_passes_optional_scenario():
+    parsed = build_parser().parse_args(["tui", "scenario.yaml"])
+    assert parsed.scenario == Path("scenario.yaml")

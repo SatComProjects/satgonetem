@@ -465,3 +465,16 @@ def test_capture_interface_raises_on_deadline_with_only_empty_stdout_chunks():
 
     with pytest.raises(RuntimeError, match="NodeCapture.*failed"):
         launcher.capture_interface("Sat0", 1, timeout_s=0.1)
+
+
+def test_backend_status_uses_requested_deadline():
+    launcher = _open_launcher()
+    launcher._client.ProjectGetStatus.return_value = netem_pb2.StatusResponse(
+        status=netem_pb2.Status(code=netem_pb2.StatusCode.OK)
+    )
+
+    launcher.get_backend_status(timeout_s=2.0)
+
+    launcher._client.ProjectGetStatus.assert_called_once_with(
+        launcher._request, timeout=2.0
+    )

@@ -329,10 +329,14 @@ class BackendControlMixin:
             self._atomic_write(output, payload)
         return payload
 
-    def get_backend_status(self) -> dict:
+    def get_backend_status(self, *, timeout_s: float | None = None) -> dict:
         """Return a JSON-serializable backend status dictionary."""
         status_backend = self._control_backend("get_backend_status")
-        status = status_backend()
+        status = (
+            status_backend()
+            if timeout_s is None
+            else status_backend(timeout_s=timeout_s)
+        )
         if not isinstance(status, dict):
             raise RuntimeError(
                 f"get_backend_status returned {type(status).__name__}, expected dict"
