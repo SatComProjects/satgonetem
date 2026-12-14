@@ -19,6 +19,8 @@ from typing import Any, Literal
 
 from sat_com_application.event_bus.events import EventType
 
+from satgonetem.models.link import OpticalEndpointMetrics, OpticalLinkMetrics
+
 LinkAction = Literal["created", "updated", "removed"]
 LinkKind = Literal["InterSatelliteLink", "GroundStationLink", "UserTerminalLink"]
 EventListener = Callable[["NormalizedLinkEvent"], Any]
@@ -48,17 +50,85 @@ _EVENT_CLASSIFICATION: dict[EventType, tuple[LinkKind, LinkAction]] = {
 }
 
 
-def _clean_non_negative_float(value: Any) -> float | None:
-    """Return *value* as a finite non-negative float, or ``None`` for sentinels."""
+def _clean_finite_float(value: Any) -> float | None:
+    """Return *value* as a finite float (allowing negative values), or ``None``."""
     if value is None or isinstance(value, bool):
         return None
     try:
         numeric = float(value)
     except (TypeError, ValueError):
         return None
-    if not math.isfinite(numeric) or numeric < 0.0:
+    return numeric if math.isfinite(numeric) else None
+
+
+def _clean_non_negative_float(value: Any) -> float | None:
+    """Return *value* as a finite non-negative float, or ``None`` for sentinels."""
+    numeric = _clean_finite_float(value)
+    if numeric is None or numeric < 0.0:
         return None
     return numeric
+
+
+def _extract_event_optical_metrics(event: Any) -> OpticalLinkMetrics | None:
+    """Build pure-domain :class:`OpticalLinkMetrics` from an ISL event."""
+    raw_model = getattr(event, "optical_link_model", None)
+    model = str(raw_model) if raw_model is not None else None
+    raw_term_a = getattr(event, "terminal_a_id", None)
+    raw_term_b = getattr(event, "terminal_b_id", None)
+    term_a = str(raw_term_a) if raw_term_a is not None else None
+    term_b = str(raw_term_b) if raw_term_b is not None else None
+    range_rate = _clean_finite_float(getattr(event, "range_rate", None))
+    los_min_alt = _clean_finite_float(getattr(event, "los_min_altitude_km", None))
+
+    src_ep = OpticalEndpointMetrics(
+        azimuth_deg=_clean_finite_float(getattr(event, "azimuth_a_deg", None)),
+        relative_azimuth_deg=_clean_finite_float(
+            getattr(event, "relative_azimuth_a_deg", None)
+        ),
+        elevation_deg=_clean_finite_float(getattr(event, "elevation_a_deg", None)),
+        angular_velocity_deg_s=_clean_finite_float(
+            getattr(event, "angular_velocity_a_deg_s", None)
+        ),
+        estimated_duration_s=_clean_non_negative_float(
+            getattr(event, "estimated_duration_a", None)
+        ),
+    )
+    dst_ep = OpticalEndpointMetrics(
+        azimuth_deg=_clean_finite_float(getattr(event, "azimuth_b_deg", None)),
+        relative_azimuth_deg=_clean_finite_float(
+            getattr(event, "relative_azimuth_b_deg", None)
+        ),
+        elevation_deg=_clean_finite_float(getattr(event, "elevation_b_deg", None)),
+        angular_velocity_deg_s=_clean_finite_float(
+            getattr(event, "angular_velocity_b_deg_s", None)
+        ),
+        estimated_duration_s=_clean_non_negative_float(
+            getattr(event, "estimated_duration_b", None)
+        ),
+    )
+    source = src_ep if src_ep.to_dict() else None
+    destination = dst_ep if dst_ep.to_dict() else None
+
+    if (
+        model is None
+        and term_a is None
+        and term_b is None
+        and range_rate is None
+        and los_min_alt is None
+        and source is None
+        and destination is None
+    ):
+        return None
+
+    return OpticalLinkMetrics(
+        model=model,
+        terminal_a_id=term_a,
+        terminal_b_id=term_b,
+        range_rate_km_s=range_rate,
+        los_min_altitude_km=los_min_alt,
+        source=source,
+        destination=destination,
+    )
 
 
 def _clean_positive_float(value: Any) -> float | None:
@@ -87,6 +157,7 @@ class NormalizedLinkEvent:
     direction: str | None = None
     temporary_unavailable: bool | None = None
     recovery_time: datetime | None = None
+    optical_metrics: OpticalLinkMetrics | None = None
 
 
 @dataclass(frozen=True)
@@ -149,6 +220,7 @@ def normalize_satcom_event(event: Any) -> NormalizedLinkEvent | None:
                 direction=direction,
                 temporary_unavailable=getattr(event, "temporary_unavailable", None),
                 recovery_time=getattr(event, "recovery_time", None),
+                optical_metrics=_extract_event_optical_metrics(event),
             )
 
         src_uid = int(event.satellite_id)

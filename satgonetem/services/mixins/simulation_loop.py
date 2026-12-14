@@ -26,10 +26,13 @@ from satgonetem.utils.utils import time_
 
 _LINK_STATE_ATTRIBUTES = (
     "inter_satellite_direction",
+    "optical_link_model",
     "source_optical_terminal",
     "destination_optical_terminal",
     "source_constraint",
     "destination_constraint",
+    "temporary_unavailable",
+    "recovery_time",
     "distance_km",
     "duration",
 )

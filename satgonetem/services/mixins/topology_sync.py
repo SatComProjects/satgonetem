@@ -20,8 +20,10 @@ from satgonetem.services.satcom_event_bridge import (
     TickDelta,
 )
 from satgonetem.services.satcom_link_factory import (
+    apply_satcom_optical_state,
     create_link_from_satcom_link,
     create_test_link,
+    is_satcom_link_active,
     refresh_link_distances,
 )
 from satgonetem.services.topology_link_plan import (
@@ -78,8 +80,12 @@ def _apply_event_metadata(link: Link, event: NormalizedLinkEvent) -> None:
         link.estimated_disconnection_time = event.estimated_disconnection_time
     if event.temporary_unavailable is not None:
         link.temporary_unavailable = bool(event.temporary_unavailable)
+        if not link.temporary_unavailable and event.recovery_time is None:
+            link.recovery_time = None
     if event.recovery_time is not None:
         link.recovery_time = event.recovery_time
+    if event.optical_metrics is not None:
+        link.optical_metrics = event.optical_metrics
 
 
 class TopologySyncMixin:
@@ -255,14 +261,9 @@ class TopologySyncMixin:
                     # leave the wrapper pointing at an object that is no longer
                     # in the simulation manager.
                     link.satcom_object = sat_com_link
-                    new_active = bool(
-                        getattr(
-                            sat_com_link,
-                            "is_active",
-                            not getattr(sat_com_link, "disabled", False),
-                        )
-                    )
+                    new_active = is_satcom_link_active(sat_com_link)
                     _apply_link_active_state(link, new_active)
+                    apply_satcom_optical_state(link, sat_com_link)
                     if isinstance(link, Link):
                         distance_refresh_links.append(link)
                     else:

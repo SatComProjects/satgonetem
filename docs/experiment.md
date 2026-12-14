@@ -94,17 +94,25 @@ name: generated-leo
 duration_s: 600
 tick_s: 1
 routing: static
+optical_link_model: advanced               # optional: basic (default) or advanced
+isl_strategy: intra-shell-static-connectivity  # or inter-shell-sso-priority
 shells:
   - identifier: LEO
     planes: 6
     satellites_per_plane: 11
     inclination_deg: 86.4
     revs_per_day: 14.35
-    pattern: star
+    pattern: delta
+    addressing_plan: FULL_MESH_WALKER_DELTA  # optional static addressing plan
 ground_stations:
   - {name: Berlin, latitude: 52.52, longitude: 13.405, elevation_km: 0.034}
   - {name: Paris, latitude: 48.8566, longitude: 2.3522, elevation_km: 0.035}
 ```
+
+A ready-to-use optical sample topology is bundled as
+`optical_test_topology.json` (6×11 Walker Delta with `advanced` optical ISLs).
+When `optical_metrics` is populated on a link, `MetricsCollector.sample()`
+includes an `"optical"` dictionary on that link entry.
 
 Generated stations are emulated as `Gnd<N>`, `Gnd<N+1>`, ... where `N` is the
 total satellite count.

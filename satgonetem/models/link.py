@@ -1,5 +1,6 @@
 import logging
 import math
+from dataclasses import dataclass
 from typing import Any
 
 from sat_com_model.models import Link as SatComLink
@@ -62,6 +63,73 @@ def validate_admin_up(admin_up: bool) -> bool:
     if not isinstance(admin_up, bool):
         raise TypeError(f"Link.admin_up must be a bool, got {admin_up!r}")
     return admin_up
+
+
+@dataclass(frozen=True)
+class OpticalEndpointMetrics:
+    """Optical pointing and tracking metrics for one endpoint of an OISL."""
+
+    azimuth_deg: float | None = None
+    relative_azimuth_deg: float | None = None
+    elevation_deg: float | None = None
+    angular_velocity_deg_s: float | None = None
+    estimated_duration_s: float | None = None
+
+    def to_dict(self) -> dict[str, float]:
+        """Return a JSON-serializable dictionary omitting unset fields."""
+        result: dict[str, float] = {}
+        for field_name in (
+            "azimuth_deg",
+            "relative_azimuth_deg",
+            "elevation_deg",
+            "angular_velocity_deg_s",
+            "estimated_duration_s",
+        ):
+            value = getattr(self, field_name)
+            if value is not None:
+                result[field_name] = float(value)
+        return result
+
+
+@dataclass(frozen=True)
+class OpticalLinkMetrics:
+    """Pure-domain snapshot of optical inter-satellite link geometry and state."""
+
+    model: str | None = None
+    terminal_a_id: str | None = None
+    terminal_b_id: str | None = None
+    range_rate_km_s: float | None = None
+    los_min_altitude_km: float | None = None
+    source: OpticalEndpointMetrics | None = None
+    destination: OpticalEndpointMetrics | None = None
+
+    @property
+    def is_advanced(self) -> bool:
+        """Return True when computed under the ``advanced`` optical link model."""
+        return (self.model or "").lower() == "advanced"
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-serializable dictionary omitting unset fields."""
+        result: dict[str, Any] = {}
+        if self.model is not None:
+            result["model"] = self.model
+        if self.terminal_a_id is not None:
+            result["terminal_a_id"] = self.terminal_a_id
+        if self.terminal_b_id is not None:
+            result["terminal_b_id"] = self.terminal_b_id
+        if self.range_rate_km_s is not None:
+            result["range_rate_km_s"] = float(self.range_rate_km_s)
+        if self.los_min_altitude_km is not None:
+            result["los_min_altitude_km"] = float(self.los_min_altitude_km)
+        if self.source is not None:
+            source_dict = self.source.to_dict()
+            if source_dict:
+                result["source"] = source_dict
+        if self.destination is not None:
+            dest_dict = self.destination.to_dict()
+            if dest_dict:
+                result["destination"] = dest_dict
+        return result
 
 
 class Link:
@@ -127,6 +195,7 @@ class Link:
         self.estimated_disconnection_time: Any = None
         self.temporary_unavailable: bool = False
         self.recovery_time: Any = None
+        self.optical_metrics: OpticalLinkMetrics | None = None
 
         # Network usage
         self.rx = 0
@@ -135,6 +204,11 @@ class Link:
         self.update_link_capacities()
 
     # ------------------------------------------------------------------
+
+    @property
+    def has_optical_metrics(self) -> bool:
+        """Return True when this link carries ``advanced`` optical metrics."""
+        return self.optical_metrics is not None and self.optical_metrics.is_advanced
 
     def update_link_capacities(self, *, elevation_deg: float | None = None) -> None:
         """A method that updates the link capacities based on the link budget if enabled."""

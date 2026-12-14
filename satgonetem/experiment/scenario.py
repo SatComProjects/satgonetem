@@ -29,6 +29,16 @@ __all__ = [
 
 _EVENT_ACTIONS = {"link_down", "link_up", "node_restart", "impairment"}
 _TRAFFIC_TOOLS = {"ping", "iperf3"}
+_OPTICAL_LINK_MODELS = {"basic", "advanced"}
+_ISL_STRATEGIES = {"intra-shell-static-connectivity", "inter-shell-sso-priority"}
+_ADDRESSING_PLANS = {
+    "CHECKERBOARD_WALKER_DELTA",
+    "CHECKERBOARD_WALKER_STAR",
+    "FULL_MESH_WALKER_DELTA",
+    "FULL_MESH_WALKER_STAR",
+    "LINKED_SSO",
+    "EMPTY",
+}
 
 
 class ScenarioError(ValueError):
@@ -330,6 +340,7 @@ class ShellSpec:
     revs_per_day: float = 14.35
     pattern: str = "star"
     phase_difference: bool = True
+    addressing_plan: str | None = None
 
     def __post_init__(self) -> None:
         _non_empty_str(self.identifier, "shell.identifier")
@@ -343,6 +354,17 @@ class ShellSpec:
         _number(self.revs_per_day, "shell.revs_per_day", minimum=0.001)
         if self.pattern not in {"star", "delta"}:
             raise ScenarioError("shell pattern must be star or delta")
+        if self.addressing_plan is not None:
+            if not isinstance(self.addressing_plan, str):
+                raise ScenarioError(
+                    "shell.addressing_plan must be a string, "
+                    f"got {type(self.addressing_plan).__name__}"
+                )
+            if self.addressing_plan.upper() not in _ADDRESSING_PLANS:
+                raise ScenarioError(
+                    f"shell.addressing_plan must be one of "
+                    f"{sorted(_ADDRESSING_PLANS)}, got {self.addressing_plan!r}"
+                )
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any], label: str = "shell") -> ShellSpec:
@@ -357,6 +379,7 @@ class ShellSpec:
                 "revs_per_day",
                 "pattern",
                 "phase_difference",
+                "addressing_plan",
             },
             label,
         )
@@ -365,6 +388,17 @@ class ShellSpec:
             raise ScenarioError(
                 f"{label}.pattern must be 'star' or 'delta', got {pattern!r}"
             )
+        raw_plan = data.get("addressing_plan")
+        addressing_plan: str | None = None
+        if raw_plan is not None:
+            addressing_plan = _non_empty_str(
+                raw_plan, f"{label}.addressing_plan"
+            ).upper()
+            if addressing_plan not in _ADDRESSING_PLANS:
+                raise ScenarioError(
+                    f"{label}.addressing_plan must be one of "
+                    f"{sorted(_ADDRESSING_PLANS)}, got {raw_plan!r}"
+                )
         return cls(
             identifier=_non_empty_str(data.get("identifier"), f"{label}.identifier"),
             planes=_positive_int(data.get("planes", 6), f"{label}.planes"),
@@ -386,10 +420,11 @@ class ShellSpec:
                 f"{label}.phase_difference",
                 default=True,
             ),
+            addressing_plan=addressing_plan,
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        result: dict[str, Any] = {
             "identifier": self.identifier,
             "planes": self.planes,
             "satellites_per_plane": self.satellites_per_plane,
@@ -398,6 +433,9 @@ class ShellSpec:
             "pattern": self.pattern,
             "phase_difference": self.phase_difference,
         }
+        if self.addressing_plan is not None:
+            result["addressing_plan"] = self.addressing_plan
+        return result
 
 
 @dataclass(frozen=True)
@@ -487,6 +525,8 @@ class Scenario:
     connectivity: bool = False
     output_dir: str | None = None
     base_dir: str = "."
+    optical_link_model: str = "basic"
+    isl_strategy: str = "intra-shell-static-connectivity"
 
     def __post_init__(self) -> None:
         _scenario_name(self.name)
@@ -528,6 +568,22 @@ class Scenario:
                 "IPv6 traffic (ip_version=6) cannot be used when "
                 "network.ipv6_enabled is False"
             )
+        if (
+            not isinstance(self.optical_link_model, str)
+            or self.optical_link_model.lower() not in _OPTICAL_LINK_MODELS
+        ):
+            raise ScenarioError(
+                f"optical_link_model must be one of "
+                f"{sorted(_OPTICAL_LINK_MODELS)}, got {self.optical_link_model!r}"
+            )
+        if (
+            not isinstance(self.isl_strategy, str)
+            or self.isl_strategy.lower() not in _ISL_STRATEGIES
+        ):
+            raise ScenarioError(
+                f"isl_strategy must be one of "
+                f"{sorted(_ISL_STRATEGIES)}, got {self.isl_strategy!r}"
+            )
 
     @classmethod
     def from_file(cls, path: str | Path) -> Scenario:
@@ -566,6 +622,8 @@ class Scenario:
                 "output_dir",
                 "run_dir",
                 "started_at",
+                "optical_link_model",
+                "isl_strategy",
             },
             "scenario",
         )
@@ -630,6 +688,24 @@ class Scenario:
                     topology = str(candidate.resolve())
                     break
 
+        optical_link_model = _non_empty_str(
+            data.get("optical_link_model", "basic"), "scenario.optical_link_model"
+        ).lower()
+        if optical_link_model not in _OPTICAL_LINK_MODELS:
+            raise ScenarioError(
+                f"scenario.optical_link_model must be one of "
+                f"{sorted(_OPTICAL_LINK_MODELS)}, got {optical_link_model!r}"
+            )
+        isl_strategy = _non_empty_str(
+            data.get("isl_strategy", "intra-shell-static-connectivity"),
+            "scenario.isl_strategy",
+        ).lower()
+        if isl_strategy not in _ISL_STRATEGIES:
+            raise ScenarioError(
+                f"scenario.isl_strategy must be one of "
+                f"{sorted(_ISL_STRATEGIES)}, got {isl_strategy!r}"
+            )
+
         return cls(
             name=_non_empty_str(data.get("name"), "scenario.name"),
             topology=topology,
@@ -664,6 +740,8 @@ class Scenario:
                 else None
             ),
             base_dir=str(source.resolve().parent),
+            optical_link_model=optical_link_model,
+            isl_strategy=isl_strategy,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -682,6 +760,8 @@ class Scenario:
             "metrics_interval_s": self.metrics_interval_s,
             "connectivity": self.connectivity,
             "output_dir": self.output_dir,
+            "optical_link_model": self.optical_link_model,
+            "isl_strategy": self.isl_strategy,
         }
 
     def write_manifest(self, path: str | Path) -> Path:
