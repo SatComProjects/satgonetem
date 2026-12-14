@@ -273,7 +273,10 @@ holding `_simulation_lock`:
 3. **Sync links** — by default (`NetworkConfig.use_event_bus=False`), one pass
    over `simulation_manager.get_all_links()`:
    - create missing `Link` wrappers;
-   - refresh `satcom_object`, `is_active`, `to_add`/`to_remove`;
+   - refresh `satcom_object`, `is_active` (respecting both `disabled` and
+     optical `temporary_unavailable`), `to_add`/`to_remove`, and optical
+     metadata (`optical_metrics`, `temporary_unavailable`, `recovery_time`,
+     including `InterSatelliteLinkDirection.INTER_SHELL`);
    - compute distances in a vectorised batch;
    - mark links missing from the simulation manager for removal.
 

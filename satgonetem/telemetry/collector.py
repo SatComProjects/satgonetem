@@ -104,6 +104,20 @@ class MetricsCollector:
             est_duration = getattr(link, "estimated_duration_s", None)
             if est_duration is not None:
                 entry["estimated_duration_s"] = float(est_duration)
+            optical_metrics = getattr(link, "optical_metrics", None)
+            if optical_metrics is not None and hasattr(optical_metrics, "to_dict"):
+                optical_payload: dict[str, Any] = optical_metrics.to_dict()
+                optical_payload["temporary_unavailable"] = bool(
+                    getattr(link, "temporary_unavailable", False)
+                )
+                recovery_time = getattr(link, "recovery_time", None)
+                if recovery_time is not None:
+                    optical_payload["recovery_time"] = (
+                        recovery_time.isoformat()
+                        if hasattr(recovery_time, "isoformat")
+                        else str(recovery_time)
+                    )
+                entry["optical"] = optical_payload
             links.append(entry)
 
         error = None

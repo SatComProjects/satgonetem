@@ -276,7 +276,7 @@ assert link.delay == 4            # int(distance / c * 1000)
 | `source`, `target` | required | Endpoint nodes |
 | `distance` | required | Distance in **metres** |
 | `type` | required | `InterSatelliteLink`, `GroundStationLink`, or `GroundObjectLink` |
-| `direction` | `""` | Optional ISL direction metadata |
+| `direction` | `""` | Optional ISL direction metadata (`Orbital`, `Adjacent`, `InterShell`, `Undefined`) |
 | `is_active` | `True` | Whether the link is currently usable |
 | `default_capacity_kbps` | `1000` | Fallback capacity per peer |
 | `use_budget` | `False` | Compute GSL capacity from the link budget |
@@ -302,6 +302,22 @@ routing weights use.
 `update_distance_and_delay(new_distance)` recomputes the delay and sets
 `to_update` when the millisecond value changes. It also refreshes budget-based
 capacity when the distance of a ground-station link changes.
+
+### Optical ISL metrics
+
+For `InterSatelliteLink` instances synced from `sat_com_topology` v5, `Link`
+exposes pure-domain optical metadata without importing `sat_com_application`:
+
+- `optical_metrics: OpticalLinkMetrics | None` — `model` (`"basic"` or
+  `"advanced"`), `terminal_a_id`, `terminal_b_id`, `range_rate_km_s`,
+  `los_min_altitude_km`, and per-endpoint `OpticalEndpointMetrics`
+  (`azimuth_deg`, `relative_azimuth_deg`, `elevation_deg`,
+  `angular_velocity_deg_s`, `estimated_duration_s`).
+- `has_optical_metrics: bool` — `True` when `optical_metrics` was computed
+  under the `"advanced"` model.
+- `temporary_unavailable: bool` and `recovery_time` — tracks temporary optical
+  link outages during upstream grace windows; when `True`, `is_active` becomes
+  `False` until recovery.
 
 `sync_distance_from_satcom_and_delay()` recomputes the distance from the two
 node positions with `distance_3d_km()` and then delegates to
