@@ -28,7 +28,7 @@ jobs:
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
       - name: Set up uv and Python
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.13.9"
           python-version: "3.12"
@@ -65,7 +65,7 @@ jobs:
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
       - name: Set up uv and Python
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.13.9"
           python-version: "3.12"
