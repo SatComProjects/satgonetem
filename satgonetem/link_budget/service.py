@@ -21,6 +21,7 @@ from satgonetem.link_budget.propagation import (
 )
 from satgonetem.link_budget.receiver import (
     calculate_carrier_to_noise_power_spectral_density_ratio,
+    effective_system_noise_temperature,
 )
 from satgonetem.link_budget.strategies import CapacityStrategy, ShannonCapacityStrategy
 
@@ -66,10 +67,16 @@ class LinkBudgetInputs:
     """Signal bandwidth in Hz."""
 
     rx_tsys_k: float = 100.0
-    """Receiver system noise temperature in Kelvin."""
+    """Receiver clear-sky system noise temperature in Kelvin."""
 
     unavailability_percent: float = 0.1
     """Time percentage of unavailability in %."""
+
+    pointing_loss_db: float = 0.0
+    """Additional pointing / polarization / miscellaneous losses in dB."""
+
+    include_sky_noise: bool = False
+    """When True (downlink), add rain/atmospheric sky noise to *rx_tsys_k*."""
 
 
 class LinkBudgetService:
@@ -135,17 +142,6 @@ class LinkBudgetService:
             logger.debug("TX EIRP is not finite: %r", tx_eirp_db)
             return 0
 
-        # --- Receiver G/T ---
-        try:
-            rx_gain_db = inputs.rx_antenna.calculate_gain_db(inputs.frequency_ghz)
-            g_over_t_db = rx_gain_db - linear_to_db(inputs.rx_tsys_k)
-        except (ValueError, TypeError) as exc:
-            logger.debug("RX G/T computation failed: %s", exc)
-            return 0
-        if not math.isfinite(g_over_t_db):
-            logger.debug("RX G/T is not finite: %r", g_over_t_db)
-            return 0
-
         # --- Free-space loss ---
         try:
             fsl_db = calculate_free_space_loss_db(
@@ -156,7 +152,7 @@ class LinkBudgetService:
             return 0
 
         # --- Atmospheric attenuation ---
-        if not math.isfinite(inputs.elevation_angle) or inputs.elevation_angle < 0.0:
+        if not math.isfinite(inputs.elevation_angle) or inputs.elevation_angle <= 0.0:
             if math.isfinite(inputs.elevation_angle):
                 self.last_link_unclosable = True
             return 0
@@ -169,7 +165,7 @@ class LinkBudgetService:
                 unavailability=inputs.unavailability_percent,
                 antenna_diameter=inputs.gs_diameter,
             )
-            other_losses_db = (
+            atm_loss_db = (
                 attenuations[0]
                 if isinstance(attenuations, (list, tuple))
                 else float(attenuations)
@@ -178,6 +174,35 @@ class LinkBudgetService:
             logger.warning(
                 "Atmospheric attenuation failed (itur may be missing): %s", exc
             )
+            return 0
+
+        if math.isinf(atm_loss_db) and atm_loss_db > 0.0:
+            self.last_link_unclosable = True
+            return 0
+        if not math.isfinite(atm_loss_db) or atm_loss_db < 0.0:
+            logger.debug("Invalid atmospheric attenuation: %r", atm_loss_db)
+            return 0
+
+        # --- Receiver G/T (with RX feeder losses and optional downlink sky noise) ---
+        try:
+            rx_gain_db = inputs.rx_antenna.calculate_gain_db(inputs.frequency_ghz)
+            rx_losses_db = float(getattr(inputs.rx_antenna, "losses_db", 0.0))
+            eff_tsys_k = effective_system_noise_temperature(
+                rx_tsys_k=inputs.rx_tsys_k,
+                atmospheric_attenuation_db=atm_loss_db,
+                include_sky_noise=inputs.include_sky_noise,
+            )
+            g_over_t_db = rx_gain_db - rx_losses_db - linear_to_db(eff_tsys_k)
+        except (ValueError, TypeError) as exc:
+            logger.debug("RX G/T computation failed: %s", exc)
+            return 0
+        if not math.isfinite(g_over_t_db):
+            logger.debug("RX G/T is not finite: %r", g_over_t_db)
+            return 0
+
+        other_losses_db = atm_loss_db + float(inputs.pointing_loss_db)
+        if not math.isfinite(other_losses_db):
+            logger.debug("Other losses not finite: %r", other_losses_db)
             return 0
 
         # --- C/N₀ ---

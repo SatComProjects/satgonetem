@@ -35,7 +35,10 @@ SatGoNetem bridges orbital mechanics and Linux network emulation. It computes sa
 
 - [`docs/routing.md`](docs/routing.md) — Routing daemon architecture and custom daemon registration
 - [`docs/traffic.md`](docs/traffic.md) — Ping, iperf3, hping3 tools and `FlowScheduler`
-- [`docs/link_budget.md`](docs/link_budget.md) — Link budget calculations and parameters
+- [`docs/link_budget.md`](docs/link_budget.md) — Link budget architecture, configuration, and API reference
+- [`docs/link_budget_guide.md`](docs/link_budget_guide.md) — Step-by-step guide to using link budgets end to end with `update_simulation()`
+- [`docs/link_budget_modcod.md`](docs/link_budget_modcod.md) — 5G NR / NTN MCS (DL & UL) and DVB-S2/S2X MODCOD tables
+- [`docs/link_budget_physics.md`](docs/link_budget_physics.md) — RF link-budget physics, noise temperature, and modeling assumptions
 
 **Support**
 

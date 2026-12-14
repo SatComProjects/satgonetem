@@ -7,7 +7,9 @@ from satgonetem.link_budget.conversions import linear_to_db
 from satgonetem.link_budget.receiver import (
     calculate_carrier_to_noise_power_spectral_density_ratio,
     calculate_carrier_to_noise_ratio,
+    effective_system_noise_temperature,
     noise_temperature,
+    sky_noise_temperature,
 )
 
 
@@ -55,3 +57,45 @@ class TestNoiseTemperature:
     def test_3_db_noise_figure(self):
         # NF = 3 dB -> factor = 10^(0.3) ≈ 1.995 -> T ≈ 288.6 K
         assert noise_temperature(3.0) == pytest.approx(288.6, abs=0.1)
+
+
+class TestSkyNoiseTemperature:
+    def test_zero_attenuation_equals_cosmic_background(self):
+        assert sky_noise_temperature(0.0) == pytest.approx(2.7, abs=1e-6)
+
+    def test_rain_fade_increases_sky_noise(self):
+        # 3 dB attenuation -> 10^(-0.3) ≈ 0.5012 -> ~138.5 K
+        t_sky = sky_noise_temperature(3.0, medium_temperature_k=275.0)
+        assert 130.0 < t_sky < 145.0
+
+    def test_negative_attenuation_raises(self):
+        with pytest.raises(ValueError, match="atmospheric_attenuation_db"):
+            sky_noise_temperature(-1.0)
+
+
+class TestEffectiveSystemNoiseTemperature:
+    def test_without_sky_noise_returns_base_tsys(self):
+        assert (
+            effective_system_noise_temperature(
+                rx_tsys_k=550.0,
+                atmospheric_attenuation_db=5.0,
+                include_sky_noise=False,
+            )
+            == 550.0
+        )
+
+    def test_with_sky_noise_zero_attenuation_preserves_base_tsys(self):
+        assert effective_system_noise_temperature(
+            rx_tsys_k=100.0,
+            atmospheric_attenuation_db=0.0,
+            include_sky_noise=True,
+        ) == pytest.approx(100.0)
+
+    def test_with_sky_noise_rain_fade_increases_tsys(self):
+        t_eff = effective_system_noise_temperature(
+            rx_tsys_k=100.0,
+            atmospheric_attenuation_db=5.0,
+            include_sky_noise=True,
+        )
+        # 100 + (275 - 2.7) * (1 - 10^(-0.5)) ≈ 286.2 K
+        assert t_eff == pytest.approx(286.2, abs=1.0)
