@@ -8,7 +8,6 @@ import pytest
 from satgonetem.proto import netem_pb2
 from tests.support import make_satellite
 
-
 pytestmark = pytest.mark.unit
 
 
