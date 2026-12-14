@@ -632,6 +632,7 @@ class TopologyManager(
         max_workers: int = 128,
         max_pairs: int | None = 10_000,
         config: Any = None,
+        ip_version: int = 4,
     ) -> Any:
         """Ping every ordered pair and return a typed matrix.
 
@@ -646,6 +647,8 @@ class TopologyManager(
                 ``None`` to disable the bound.
             config: Optional ``PingConfig``; the connectivity helper supplies
                 a fast ten-ping default when omitted.
+            ip_version: IP address family (``4`` or ``6``) used when *config*
+                is omitted.
 
         Returns:
             A :class:`satgonetem.connectivity.ConnectivityMatrix`.
@@ -683,6 +686,7 @@ class TopologyManager(
         return build_connectivity_matrix(
             unique_nodes,
             config=config,
+            ip_version=ip_version,
             max_workers=max_workers,
         )
 

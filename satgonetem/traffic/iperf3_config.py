@@ -8,6 +8,7 @@ import matplotlib
 
 matplotlib.use("Agg")  # non-GUI backend
 
+from satgonetem.traffic.flow import validate_ip_version
 
 if TYPE_CHECKING:
     pass
@@ -71,6 +72,10 @@ class Iperf3Config:
     num_bytes: int | None = None
     omit: int = 0
     affinity: str | None = None
+    ip_version: int = 4
+
+    def __post_init__(self) -> None:
+        validate_ip_version(self.ip_version)
 
     def build_client_command(
         self,
@@ -103,6 +108,8 @@ class Iperf3Config:
             f"--interval {self.interval}",
             "--json",
         ]
+        if self.ip_version == 6:
+            parts.insert(1, "-6")
 
         if self.num_bytes is not None:
             parts.append(f"-n {self.num_bytes}")

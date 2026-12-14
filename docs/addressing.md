@@ -145,10 +145,12 @@ even when one fails and raises after both attempts.
 
 ## Routing
 
-Static routing installs `/32` routes to destination loopbacks. OSPF and IS-IS
-use the prefix stored on each `Interface` (`/31` for links, `/32` for
-loopbacks). No routing code assumes a global `/15` summary. IPv6 routing
-protocols and IPv6 traffic tools are not implemented.
+Static routing installs `/32` IPv4 routes (and `/128` IPv6 routes when
+`ipv6_enabled=True`) to destination loopbacks. OSPF and IS-IS use the prefix
+stored on each `Interface` (`/31` / `/127` for links, `/32` / `/128` for
+loopbacks) and enable OSPFv3 (`router ospf6`) or IPv6 IS-IS
+(`ipv6 router isis`) when `ipv6_enabled=True`. No routing code assumes a
+global `/15` summary. `SRMPLSDaemon` remains IPv4-only.
 
 ## Runtime sequence
 
