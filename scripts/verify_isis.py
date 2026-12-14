@@ -69,6 +69,7 @@ def main() -> int:
     return run_routing_verification(
         simulation_name="VerifyISIS",
         routing_method="dynamic-isis",
+        transport=args.transport,
         convergence_timeout=args.convergence_timeout,
         verify_control_plane=_verify_isis,
     )

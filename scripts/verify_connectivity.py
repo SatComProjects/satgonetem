@@ -53,7 +53,7 @@ def _wait_for_ping(flow) -> object:
     return flow.results()
 
 
-def run() -> int:
+def run(transport: str) -> int:
     project = create_empty_project(
         simulation_name="AddressConnectivity",
         start_date="03/11/2026 13:00:00",
@@ -143,8 +143,8 @@ def main() -> int:
         default="grpc",
         help="command transport for container operations (default: grpc)",
     )
-    parser.parse_args()
-    return run()
+    args = parser.parse_args()
+    return run(args.transport)
 
 
 if __name__ == "__main__":

@@ -139,6 +139,7 @@ def run_routing_verification(
     *,
     simulation_name: str,
     routing_method: str,
+    transport: str,
     convergence_timeout: float,
     verify_control_plane: Callable[[VerifyTopology, float], None],
 ) -> int:

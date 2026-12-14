@@ -44,6 +44,7 @@ def main() -> int:
     return run_routing_verification(
         simulation_name="VerifyOSPF",
         routing_method="dynamic-ospf",
+        transport=args.transport,
         convergence_timeout=args.convergence_timeout,
         verify_control_plane=_verify_ospf,
     )
