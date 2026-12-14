@@ -205,3 +205,55 @@ class TestLinkBudgetServiceComputeOneWay:
 
         assert cap == 0
         assert service.last_link_unclosable is False
+
+    def test_zero_elevation_returns_zero_and_sets_unclosable_flag(self):
+        service = LinkBudgetService()
+        cap = service.compute_one_way(self._valid_inputs(elevation_angle=0.0))
+
+        assert cap == 0
+        assert service.last_link_unclosable is True
+
+    @patch("satgonetem.link_budget.service.calculate_atmospheric_attenuation_dB")
+    @patch("satgonetem.link_budget.service.calculate_free_space_loss_db")
+    def test_rx_antenna_losses_reduce_capacity(self, mock_fsl, mock_atm):
+        mock_fsl.return_value = 180.0
+        mock_atm.return_value = (1.0, 0.5, 0.2, 0.2, 0.1)
+
+        service = LinkBudgetService(capacity_strategy=ShannonCapacityStrategy())
+        cap_no_loss = service.compute_one_way(
+            self._valid_inputs(
+                rx_antenna=Antenna(diameter=2.0, efficiency=0.6, losses_db=0.0)
+            )
+        )
+        cap_with_loss = service.compute_one_way(
+            self._valid_inputs(
+                rx_antenna=Antenna(diameter=2.0, efficiency=0.6, losses_db=5.0)
+            )
+        )
+        assert cap_with_loss < cap_no_loss
+
+    @patch("satgonetem.link_budget.service.calculate_atmospheric_attenuation_dB")
+    @patch("satgonetem.link_budget.service.calculate_free_space_loss_db")
+    def test_sky_noise_degrades_capacity_under_rain_fade(self, mock_fsl, mock_atm):
+        mock_fsl.return_value = 180.0
+        mock_atm.return_value = (6.0, 0.5, 0.5, 4.5, 0.5)
+
+        service = LinkBudgetService(capacity_strategy=ShannonCapacityStrategy())
+        cap_no_sky = service.compute_one_way(
+            self._valid_inputs(include_sky_noise=False)
+        )
+        cap_with_sky = service.compute_one_way(
+            self._valid_inputs(include_sky_noise=True)
+        )
+        assert cap_with_sky < cap_no_sky
+
+    @patch("satgonetem.link_budget.service.calculate_atmospheric_attenuation_dB")
+    @patch("satgonetem.link_budget.service.calculate_free_space_loss_db")
+    def test_pointing_loss_reduces_capacity(self, mock_fsl, mock_atm):
+        mock_fsl.return_value = 180.0
+        mock_atm.return_value = (1.0, 0.5, 0.2, 0.2, 0.1)
+
+        service = LinkBudgetService(capacity_strategy=ShannonCapacityStrategy())
+        cap_zero = service.compute_one_way(self._valid_inputs(pointing_loss_db=0.0))
+        cap_loss = service.compute_one_way(self._valid_inputs(pointing_loss_db=3.0))
+        assert cap_loss < cap_zero

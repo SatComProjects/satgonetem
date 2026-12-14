@@ -22,6 +22,7 @@ from satgonetem.link_budget.propagation import (
 from satgonetem.link_budget.receiver import (
     calculate_carrier_to_noise_power_spectral_density_ratio,
     calculate_carrier_to_noise_ratio,
+    effective_system_noise_temperature,
 )
 from satgonetem.link_budget.transmitter import calculate_transmitter_eirp
 
@@ -71,12 +72,17 @@ class LinkBudgetCalculator:
     def __init__(
         self,
         frequency_ghz_downlink: float = 19.0,
-        frequency_ghz_uplink: float = 14.25,
+        frequency_ghz_uplink: float = 29.0,
         bandwidth_hz_downlink: float = 500e6,
         bandwidth_hz_uplink: float = 500e6,
         rolloff_factor: float = 0.25,
         unavailability_percent: float = 0.1,
-        rx_tsys_k: float = 100.0,
+        rx_tsys_k: float = 150.0,
+        rx_tsys_k_uplink: float | None = None,
+        pointing_loss_db: float = 0.0,
+        implementation_margin_db: float = 0.0,
+        include_sky_noise_downlink: bool = True,
+        use_linear_es_n0: bool = False,
     ):
         self.frequency_ghz_downlink = frequency_ghz_downlink
         self.frequency_ghz_uplink = frequency_ghz_uplink
@@ -85,6 +91,13 @@ class LinkBudgetCalculator:
         self.rolloff_factor = rolloff_factor
         self.unavailability_percent = unavailability_percent
         self.rx_tsys_k = rx_tsys_k
+        self.rx_tsys_k_uplink = (
+            rx_tsys_k_uplink if rx_tsys_k_uplink is not None else rx_tsys_k
+        )
+        self.pointing_loss_db = pointing_loss_db
+        self.implementation_margin_db = implementation_margin_db
+        self.include_sky_noise_downlink = include_sky_noise_downlink
+        self.use_linear_es_n0 = use_linear_es_n0
 
     def compute_elevation_angle(
         self,
@@ -188,13 +201,18 @@ class LinkBudgetCalculator:
 
         rx_ant = getattr(rx_node, "antenna", None)
         rx_gain_db: float = 0.0
+        rx_losses_db: float = 0.0
         if rx_ant is not None:
             try:
                 rx_gain_db = rx_ant.calculate_gain_db(frequency_ghz)
             except (AttributeError, TypeError, ValueError):
                 rx_gain_db = cast(float, getattr(rx_ant, "gain_db", None))
             rx_gain_db = rx_gain_db if rx_gain_db is not None else 0.0
-        g_over_t_db = rx_gain_db - linear_to_db(self.rx_tsys_k)
+            raw_rx_losses = getattr(rx_ant, "losses_db", 0.0)
+            if isinstance(raw_rx_losses, (int, float)) and not isinstance(
+                raw_rx_losses, bool
+            ):
+                rx_losses_db = float(raw_rx_losses)
 
         fsl_db = calculate_free_space_loss_db(frequency_ghz, distance_km)
 
@@ -206,7 +224,9 @@ class LinkBudgetCalculator:
             unavailability=self.unavailability_percent,
             antenna_diameter=gs_diameter,
         )
-        other_losses_db = att[0] if isinstance(att, (list, tuple)) else float(att)
+        atm_loss_db = att[0] if isinstance(att, (list, tuple)) else float(att)
+        other_losses_db = atm_loss_db + float(self.pointing_loss_db)
+        g_over_t_db = rx_gain_db - rx_losses_db - linear_to_db(self.rx_tsys_k)
 
         cn0_dbhz = calculate_carrier_to_noise_power_spectral_density_ratio(
             eirp_db=eirp_db,
@@ -220,49 +240,42 @@ class LinkBudgetCalculator:
         capacity_bps = bandwidth_hz * math.log2(1.0 + max(0.0, snr_lin))
         return int(capacity_bps / 1000.0)
 
-    def compute_downlink_modcod(
+    def _compute_one_way_modcod(
         self,
+        *,
+        tx_node: object,
+        rx_node: object,
         sat_node: object,
         gnd_node: object,
+        frequency_ghz: float,
+        frequency_name: str,
+        bandwidth_hz: float,
+        bandwidth_name: str,
+        rx_tsys_k: float,
+        rx_tsys_name: str,
+        include_sky_noise: bool,
         distance_km: float,
         gs_lat: float,
         gs_lon: float,
         gs_diameter: float,
     ) -> LinkBudgetResult:
-        """Compute a full downlink budget using MODCOD selection.
-
-        Args:
-            sat_node: Satellite node (transmitter).
-            gnd_node: Ground station node (receiver).
-            distance_km: Slant range in kilometres.
-            gs_lat: Ground station latitude in degrees.
-            gs_lon: Ground station longitude in degrees.
-            gs_diameter: Ground station antenna diameter in metres.
-
-        Returns:
-            A :class:`LinkBudgetResult` with the computed budget.
-
-        Raises:
-            ValueError: If a required numeric input is not finite and positive,
-                a node lacks its position, or an antenna/EIRP value is missing.
-        """
         self._require_positive_finite(
             (
                 ("distance_km", distance_km),
-                ("frequency_ghz_downlink", self.frequency_ghz_downlink),
-                ("bandwidth_hz_downlink", self.bandwidth_hz_downlink),
+                (frequency_name, frequency_ghz),
+                (bandwidth_name, bandwidth_hz),
                 ("gs_diameter", gs_diameter),
-                ("rx_tsys_k", self.rx_tsys_k),
+                (rx_tsys_name, rx_tsys_k),
             )
         )
         if (
             isinstance(self.rolloff_factor, bool)
             or not isinstance(self.rolloff_factor, (int, float))
             or not math.isfinite(float(self.rolloff_factor))
-            or float(self.rolloff_factor) <= -1.0
+            or not (0.0 <= float(self.rolloff_factor) <= 1.0)
         ):
             raise ValueError(
-                "rolloff_factor must be finite and greater than -1, "
+                "rolloff_factor must be finite and in [0, 1], "
                 f"got {self.rolloff_factor!r}"
             )
 
@@ -280,7 +293,7 @@ class LinkBudgetCalculator:
         attenuations = calculate_atmospheric_attenuation_dB(
             lat_GS=gs_lat,
             lon_GS=gs_lon,
-            frequency_ghz=self.frequency_ghz_downlink,
+            frequency_ghz=frequency_ghz,
             elevation_angle=elevation_angle,
             unavailability=self.unavailability_percent,
             antenna_diameter=gs_diameter,
@@ -291,51 +304,70 @@ class LinkBudgetCalculator:
             else float(attenuations)
         )
 
-        sat_antenna = getattr(sat_node, "antenna", None)
-        if sat_antenna is None:
-            raise ValueError("Satellite antenna EIRP is not available")
-        eirp_db = getattr(sat_antenna, "eirp_db", None)
+        tx_antenna = getattr(tx_node, "antenna", None)
+        if tx_antenna is None:
+            raise ValueError("Transmitter antenna EIRP is not available")
+        eirp_db = getattr(tx_antenna, "eirp_db", None)
         if eirp_db is None:
-            # Derive the EIRP from the antenna's component model when it was
-            # not pre-computed (mirrors Antenna.get_eirp_db()).
-            get_eirp_db = getattr(sat_antenna, "get_eirp_db", None)
+            get_eirp_db = getattr(tx_antenna, "get_eirp_db", None)
             if not callable(get_eirp_db):
-                raise ValueError("Satellite antenna EIRP is not available")
+                raise ValueError("Transmitter antenna EIRP is not available")
             try:
-                eirp_db = float(get_eirp_db(self.frequency_ghz_downlink))
+                eirp_db = float(get_eirp_db(frequency_ghz))
             except (AttributeError, TypeError, ValueError) as exc:
-                raise ValueError("Satellite antenna EIRP is not available") from exc
+                raise ValueError("Transmitter antenna EIRP is not available") from exc
 
-        g_over_t_db: float | None = getattr(gnd_node, "g_over_t_db", None)
+        g_over_t_db: float | None = getattr(rx_node, "g_over_t_db", None)
+        if not isinstance(g_over_t_db, (int, float)) or isinstance(g_over_t_db, bool):
+            g_over_t_db = None
         if g_over_t_db is None:
-            antenna: Antenna | None = getattr(gnd_node, "antenna", None)
+            antenna: Antenna | None = getattr(rx_node, "antenna", None)
             if antenna is None:
-                raise ValueError("Ground station antenna is not available")
+                raise ValueError("Receiver antenna is not available")
             try:
-                rx_gain_db = antenna.calculate_gain_db(self.frequency_ghz_downlink)
+                rx_gain_db = antenna.calculate_gain_db(frequency_ghz)
             except (AttributeError, TypeError, ValueError) as exc:
-                raise ValueError("Ground station antenna is not available") from exc
-            g_over_t_db = rx_gain_db - linear_to_db(self.rx_tsys_k)
+                raise ValueError("Receiver antenna is not available") from exc
+            raw_rx_losses = getattr(antenna, "losses_db", 0.0)
+            rx_losses_db = (
+                float(raw_rx_losses)
+                if isinstance(raw_rx_losses, (int, float))
+                and not isinstance(raw_rx_losses, bool)
+                else 0.0
+            )
+            eff_tsys_k = effective_system_noise_temperature(
+                rx_tsys_k=rx_tsys_k,
+                atmospheric_attenuation_db=atmospheric_db,
+                include_sky_noise=include_sky_noise,
+            )
+            g_over_t_db = rx_gain_db - rx_losses_db - linear_to_db(eff_tsys_k)
 
-        fsl_db = calculate_free_space_loss_db(self.frequency_ghz_downlink, distance_km)
+        fsl_db = calculate_free_space_loss_db(frequency_ghz, distance_km)
 
         cn0_dbhz = calculate_carrier_to_noise_power_spectral_density_ratio(
             eirp_db=eirp_db,
             g_over_t_db=g_over_t_db,
             free_space_loss_db=fsl_db,
-            other_losses_db=atmospheric_db,
+            other_losses_db=atmospheric_db + float(self.pointing_loss_db),
         )
 
-        cn_db = calculate_carrier_to_noise_ratio(cn0_dbhz, self.bandwidth_hz_downlink)
+        cn_db = calculate_carrier_to_noise_ratio(cn0_dbhz, bandwidth_hz)
 
-        symbol_rate_hz = self.bandwidth_hz_downlink / (1.0 + self.rolloff_factor)
-        metric_db = cn0_dbhz - linear_to_db(symbol_rate_hz)
+        symbol_rate_hz = bandwidth_hz / (1.0 + self.rolloff_factor)
+        metric_db = (
+            cn0_dbhz
+            - linear_to_db(symbol_rate_hz)
+            - float(self.implementation_margin_db)
+        )
 
-        best_modcod = ModCod.best_for_csat_n0_rs(metric_db)
+        if self.use_linear_es_n0:
+            best_modcod = ModCod.best_for_es_n0(metric_db)
+        else:
+            best_modcod = ModCod.best_for_csat_n0_rs(metric_db)
 
         if best_modcod is not None:
             capacity_bps = calculate_link_capacity(
-                bandwidth_hz=self.bandwidth_hz_downlink,
+                bandwidth_hz=bandwidth_hz,
                 rolloff_factor=self.rolloff_factor,
                 bits_per_symbol=best_modcod.spectral_efficiency,
             )
@@ -355,4 +387,60 @@ class LinkBudgetCalculator:
             best_modcod=best_modcod,
             capacity_bps=capacity_bps,
             capacity_kbps=capacity_kbps,
+        )
+
+    def compute_downlink_modcod(
+        self,
+        sat_node: object,
+        gnd_node: object,
+        distance_km: float,
+        gs_lat: float,
+        gs_lon: float,
+        gs_diameter: float,
+    ) -> LinkBudgetResult:
+        """Compute a full downlink budget (satellite -> ground) using MODCOD selection."""
+        return self._compute_one_way_modcod(
+            tx_node=sat_node,
+            rx_node=gnd_node,
+            sat_node=sat_node,
+            gnd_node=gnd_node,
+            frequency_ghz=self.frequency_ghz_downlink,
+            frequency_name="frequency_ghz_downlink",
+            bandwidth_hz=self.bandwidth_hz_downlink,
+            bandwidth_name="bandwidth_hz_downlink",
+            rx_tsys_k=self.rx_tsys_k,
+            rx_tsys_name="rx_tsys_k",
+            include_sky_noise=self.include_sky_noise_downlink,
+            distance_km=distance_km,
+            gs_lat=gs_lat,
+            gs_lon=gs_lon,
+            gs_diameter=gs_diameter,
+        )
+
+    def compute_uplink_modcod(
+        self,
+        gnd_node: object,
+        sat_node: object,
+        distance_km: float,
+        gs_lat: float,
+        gs_lon: float,
+        gs_diameter: float,
+    ) -> LinkBudgetResult:
+        """Compute a full uplink budget (ground -> satellite) using MODCOD selection."""
+        return self._compute_one_way_modcod(
+            tx_node=gnd_node,
+            rx_node=sat_node,
+            sat_node=sat_node,
+            gnd_node=gnd_node,
+            frequency_ghz=self.frequency_ghz_uplink,
+            frequency_name="frequency_ghz_uplink",
+            bandwidth_hz=self.bandwidth_hz_uplink,
+            bandwidth_name="bandwidth_hz_uplink",
+            rx_tsys_k=self.rx_tsys_k_uplink,
+            rx_tsys_name="rx_tsys_k_uplink",
+            include_sky_noise=False,
+            distance_km=distance_km,
+            gs_lat=gs_lat,
+            gs_lon=gs_lon,
+            gs_diameter=gs_diameter,
         )

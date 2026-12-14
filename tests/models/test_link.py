@@ -685,6 +685,75 @@ def test_link_accepts_injected_capacity_strategies(sat_node, gnd_node):
     assert link.peer2_capacity == 60
 
 
+def test_link_passes_config_rx_tsys_sky_noise_and_strategies(sat_node, gnd_node):
+    from satgonetem.link_budget.strategies import (
+        NrMcsCapacityStrategy,
+        ShannonCapacityStrategy,
+    )
+
+    sat_node.type = "Satellite"
+    gnd_node.type = "GroundStation"
+    sat_node.antenna = MagicMock(diameter=0.5)
+    gnd_node.antenna = MagicMock(diameter=1.2)
+    ul_strat = ShannonCapacityStrategy()
+    cfg = LinkBudgetConfig(
+        downlink_freq_ghz=19.0,
+        uplink_freq_ghz=29.0,
+        rx_tsys_k_downlink=140.0,
+        rx_tsys_k_uplink=600.0,
+        unavailability_percent=0.5,
+        pointing_loss_db=1.2,
+        include_sky_noise_downlink=True,
+        uplink_strategy=ul_strat,
+    )
+
+    with patch("satgonetem.models.link.LinkBudgetService") as service_cls:
+        service_cls.return_value.compute_one_way.side_effect = [800, 400]
+        Link(
+            source=sat_node,
+            target=gnd_node,
+            distance=550_000.0,
+            type="GroundStationLink",
+            use_budget=True,
+            link_budget_config=cfg,
+        )
+
+    assert isinstance(
+        service_cls.call_args_list[0].kwargs["capacity_strategy"],
+        NrMcsCapacityStrategy,
+    )
+    assert service_cls.call_args_list[1].kwargs["capacity_strategy"] is ul_strat
+
+    dl_inputs = service_cls.return_value.compute_one_way.call_args_list[0].args[0]
+    ul_inputs = service_cls.return_value.compute_one_way.call_args_list[1].args[0]
+
+    assert dl_inputs.rx_tsys_k == 140.0
+    assert dl_inputs.include_sky_noise is True
+    assert dl_inputs.pointing_loss_db == 1.2
+    assert dl_inputs.unavailability_percent == 0.5
+
+    assert ul_inputs.rx_tsys_k == 600.0
+    assert ul_inputs.include_sky_noise is False
+    assert ul_inputs.pointing_loss_db == 1.2
+    assert ul_inputs.unavailability_percent == 0.5
+
+
+def test_link_defaults_uplink_strategy_to_5g_nr_mcs(sat_node, gnd_node):
+    from satgonetem.link_budget.strategies import NrMcsCapacityStrategy
+
+    link = Link(
+        source=sat_node,
+        target=gnd_node,
+        distance=550_000.0,
+        type="GroundStationLink",
+        use_budget=False,
+    )
+    assert isinstance(link.downlink_capacity_strategy, NrMcsCapacityStrategy)
+    assert link.downlink_capacity_strategy.table == "64qam"
+    assert isinstance(link.uplink_capacity_strategy, NrMcsCapacityStrategy)
+    assert link.uplink_capacity_strategy.table == "64qam_dfts"
+
+
 class TestLinkMissingPosition:
     """Missing geometry must be explicit, not replaced by invented defaults."""
 

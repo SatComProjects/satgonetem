@@ -30,13 +30,16 @@ class GoNetEmClientMixin:
         delay_ms = max(int(link.delay), 1)
         loss = float(getattr(link, "loss", 0) or 0)
         jitter = int(getattr(link, "jitter", 0) or 0)
+        use_budget = bool(getattr(link, "use_budget", False))
         p1_kbps, p2_kbps = self._link_capacities_for(link)
+        loss1 = 100.0 if (use_budget and p1_kbps == 0) else loss
+        loss2 = 100.0 if (use_budget and p2_kbps == 0) else loss
         burst1, buffer1 = _tbf_qos(p1_kbps, delay_ms)
         burst2, buffer2 = _tbf_qos(p2_kbps, delay_ms)
         qos1 = netem_pb2.LinkConfig.QoSConfig(
             delay=delay_ms,
             rate=p1_kbps,
-            loss=loss,
+            loss=loss1,
             jitter=jitter,
             buffer=buffer1,
             burst=burst1,
@@ -46,7 +49,7 @@ class GoNetEmClientMixin:
         qos2 = netem_pb2.LinkConfig.QoSConfig(
             delay=delay_ms,
             rate=p2_kbps,
-            loss=loss,
+            loss=loss2,
             jitter=jitter,
             buffer=buffer2,
             burst=burst2,

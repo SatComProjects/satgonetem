@@ -477,3 +477,51 @@ class TestIntegrationNoMocks:
                 gs_lon=2.0,
                 gs_diameter=1.2,
             )
+
+    def test_modcod_rejects_negative_rolloff_factor(self):
+        from satgonetem.link_budget.budget import LinkBudgetCalculator
+
+        calc = LinkBudgetCalculator(rolloff_factor=-0.2)
+        sat = self._make_sat_node(eirp_db=60.0, lat=48.0, lon=2.0, alt_km=550.0)
+        gs = self._make_gs_node(diameter=1.2, lat=48.0, lon=2.0)
+
+        with pytest.raises(ValueError, match="rolloff_factor"):
+            calc.compute_downlink_modcod(
+                sat_node=sat,
+                gnd_node=gs,
+                distance_km=550.0,
+                gs_lat=48.0,
+                gs_lon=2.0,
+                gs_diameter=1.2,
+            )
+
+    def test_compute_uplink_modcod_returns_result(self, calculator, mock_sat, mock_gs):
+        from satgonetem.link_budget.antenna import Antenna
+
+        mock_gs.antenna = Antenna(
+            diameter=1.2, efficiency=0.6, sspa_output_power_db=15.0, losses_db=1.0
+        )
+        mock_sat.antenna = Antenna(diameter=0.5, efficiency=0.6, losses_db=1.0)
+
+        with (
+            patch(
+                "satgonetem.link_budget.budget.calculate_free_space_loss_db",
+                return_value=180.0,
+            ),
+            patch(
+                "satgonetem.link_budget.budget.calculate_atmospheric_attenuation_dB",
+                return_value=(2.0, 0.5, 0.3, 1.0, 0.2),
+            ),
+        ):
+            result = calculator.compute_uplink_modcod(
+                gnd_node=mock_gs,
+                sat_node=mock_sat,
+                distance_km=550.0,
+                gs_lat=0.0,
+                gs_lon=0.0,
+                gs_diameter=1.2,
+            )
+
+        assert isinstance(result, LinkBudgetResult)
+        assert result.best_modcod is not None
+        assert result.capacity_kbps is not None and result.capacity_kbps > 0

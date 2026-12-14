@@ -450,6 +450,21 @@ def test_link_capacities_preserves_zero_for_unclosable_budget_link():
     assert launcher._link_capacities_for(link) == (0, 500)
 
 
+def test_link_request_sets_full_loss_for_unclosable_budget_direction():
+    launcher = _open_launcher()
+    link = _link()
+    link.use_budget = True
+    link.peer1_capacity = 0
+    link.peer2_capacity = 500
+
+    request = launcher._link_request(link)
+
+    assert request.link.peer1qos.rate == 0
+    assert request.link.peer1qos.loss == 100.0
+    assert request.link.peer2qos.rate == 500
+    assert request.link.peer2qos.loss == 0.0
+
+
 def test_capture_interface_raises_on_deadline_with_only_empty_stdout_chunks():
     launcher = _open_launcher()
 

@@ -244,18 +244,22 @@ class GoNetEmProjectBuilder:
             burst1, buffer1 = _tbf_qos(rate1, delay)
             burst2, buffer2 = _tbf_qos(rate2, delay)
             queue = f"limit: {self.netem_limit}, txqueuelen: {self.txqueuelen}"
+            use_budget = bool(getattr(link, "use_budget", False))
             loss = float(getattr(link, "loss", 0.0) or 0.0)
+            loss1 = 100.0 if (use_budget and rate1 == 0) else loss
+            loss2 = 100.0 if (use_budget and rate2 == 0) else loss
             jitter = int(getattr(link, "jitter", 0) or 0)
             # Keep the historical default YAML byte-identical: only emit loss
             # when it is non-zero. jitter is always present.
-            loss_token = f" loss: {loss}," if loss else ""
+            loss_token1 = f" loss: {loss1}," if loss1 else ""
+            loss_token2 = f" loss: {loss2}," if loss2 else ""
             peer1 = _yaml_scalar(f"{link.source.name}.{link.target.id}")
             peer2 = _yaml_scalar(f"{link.target.name}.{link.source.id}")
             result += (
                 f" - {{peer1: {peer1},"
                 f" peer2: {peer2},"
-                f" peer1qos: {{ rate: {rate1}, buffer: {buffer1},{loss_token} jitter: {jitter}, delay: {delay}, burst: {burst1}, {queue}}},"
-                f" peer2qos: {{ rate: {rate2}, buffer: {buffer2},{loss_token} jitter: {jitter}, delay: {delay}, burst: {burst2}, {queue}}}}}"
+                f" peer1qos: {{ rate: {rate1}, buffer: {buffer1},{loss_token1} jitter: {jitter}, delay: {delay}, burst: {burst1}, {queue}}},"
+                f" peer2qos: {{ rate: {rate2}, buffer: {buffer2},{loss_token2} jitter: {jitter}, delay: {delay}, burst: {burst2}, {queue}}}}}"
                 f" #Latency of {delay}ms \n"
             )
         return result
