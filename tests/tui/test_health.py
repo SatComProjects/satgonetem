@@ -23,7 +23,7 @@ def test_live_health_distinguishes_backend_status_and_installed_routes(monkeypat
         "detail": {
             "node": "Sat0",
             "observed_at": 88.0,
-            "docker_state": "running",
+            "node_state": "running",
             "addresses": "eth0 UP 10.1.0.2/31",
             "ipv4_routes": "10.1.0.0/31 dev eth0",
         },
@@ -35,5 +35,5 @@ def test_live_health_distinguishes_backend_status_and_installed_routes(monkeypat
     assert "Address setup  Unconfirmed" in text
     assert "Routing  static · initialized" in text
     assert "Node  Sat0 · 12 s ago · stale" in text
-    assert "Docker state  running" in text
+    assert "GoNetEm state  running" in text
     assert "Installed IPv4 routes\n10.1.0.0/31 dev eth0" in text

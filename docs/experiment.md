@@ -17,7 +17,7 @@ satgonetem run scenario.yaml --out runs/001
 satgonetem report runs/001
 ```
 
-- `doctor` checks Python, Docker, the GoNetEm endpoint, and bundled topology
+- `doctor` checks Python, GoNetEm `ServerGetVersion`, and bundled topology
   data. It exits non-zero when a prerequisite fails.
 - `summary` loads a topology without Docker and prints counts and link types.
 - `create` starts an interactive scenario shell and creates a file with a
@@ -226,9 +226,10 @@ focus the command bar, or F6 to switch between experiment and health panes.
 
 The health pane shows the run phase, latest link counts, GoNetEm-reported
 running nodes and interface state, address application, and routing
-initialization. During a live run use `/node Sat0` for a one-time Docker
-check of a node's container state, installed addresses, and IPv4 routes.
-This check requires the Docker CLI and the `ip` command in the container.
+initialization. During a live run use `/node Sat0` for a one-time check of
+GoNetEm node state, installed addresses and IPv4 routes. Running nodes
+must have the `ip` command available. Inspection uses `ProjectGetStatus`
+and `NodeRun` through the active project.
 Observation ages reflect when the values were read. Routing initialization
 indicates that setup returned successfully. Use installed-route inspection
 or the connectivity results to check forwarding separately.

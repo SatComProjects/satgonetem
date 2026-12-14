@@ -7,7 +7,7 @@ route installation, and verifies ICMP reachability across all hops.
 
 Examples:
     .venv/bin/python scripts/verify_ospf.py
-    .venv/bin/python scripts/verify_ospf.py --transport docker
+    .venv/bin/python scripts/verify_ospf.py --transport grpc
 """
 
 from __future__ import annotations
@@ -44,7 +44,6 @@ def main() -> int:
     return run_routing_verification(
         simulation_name="VerifyOSPF",
         routing_method="dynamic-ospf",
-        transport=args.transport,
         convergence_timeout=args.convergence_timeout,
         verify_control_plane=_verify_ospf,
     )

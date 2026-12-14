@@ -7,14 +7,12 @@ import logging
 import time
 from datetime import datetime
 from pathlib import Path
-from subprocess import SubprocessError
 from threading import Event, Thread
 from typing import Any
 
 from satgonetem.cli.main import doctor_checks
 from satgonetem.experiment import ExperimentRunner, Scenario
 from satgonetem.experiment.progress import BackendStatusSource, RunProgress
-from satgonetem.launchers.gonetem_inspection import inspect_project_node
 from satgonetem.telemetry.writers import write_json
 from satgonetem.tui.session import RUN_MODES, RunMode
 
@@ -65,8 +63,8 @@ def _sample_backend(backend: BackendStatusSource, directory: Path, done: Event) 
                 if selection != last_selection:
                     node = selection.split("\n", 1)[0]
                     try:
-                        detail = inspect_project_node(project, node)
-                    except (ValueError, OSError, SubprocessError) as exc:
+                        detail = backend.inspect_node(project, node)
+                    except (ValueError, OSError, RuntimeError) as exc:
                         detail = {"node": node, "error": str(exc)}
                     detail["observed_at"] = str(time.time())
                     last_selection = selection

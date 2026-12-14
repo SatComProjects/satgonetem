@@ -300,7 +300,8 @@ def test_open_bash_terminal_uses_injected_process_runner(
 def _node_host():
     host = _DiagnosticsHost()
     sat = host.add_satellite("Sat0")
-    sat.container = object()
+    sat.grpc_client = object()
+    sat.project_id = "prj"
     sat.execute_command = MagicMock(return_value="")
     add_interface(sat, "Sat0.0", ipv4="10.0.0.1")
     host.gonetem_status = True
@@ -314,16 +315,29 @@ def test_launch_tcpdump_starts_one_process_per_interface(tmp_path):
 
     host.launch_tcpdump_on_satellites(dump_dir=str(tmp_path), satellites=[sat])
 
+    assert sat.execute_command.call_args_list[0].args[0] == [
+        "mkdir",
+        "-p",
+        "--",
+        str(tmp_path),
+    ]
     command = sat.execute_command.call_args.args[0]
-    assert "tcpdump -i eth0" in command
-    assert str(tmp_path) in command
+    assert command == [
+        "tcpdump",
+        "-i",
+        "eth0",
+        "-s",
+        "96",
+        "-w",
+        str(tmp_path / "Sat0_eth0.pcap"),
+    ]
     assert sat.execute_command.call_args.kwargs["detach"] is True
 
 
 def test_launch_tcpdump_skips_nodes_without_containers(caplog):
     host = _DiagnosticsHost()
     sat = host.add_satellite("Sat0")
-    sat.container = None
+    sat.grpc_client = None
 
     host.launch_tcpdump_on_satellites(satellites=[sat])
 
@@ -374,7 +388,7 @@ def test_execute_command_on_resolves_nodes_and_reports_errors():
     assert "not found" in host.execute_command_on("Sat99", "uptime")["error"]
     assert "Invalid node name" in host.execute_command_on("bad", "uptime")["error"]
 
-    sat.container = None
+    sat.grpc_client = None
     assert "no container" in host.execute_command_on("Sat0", "uptime")["error"]
 
 
@@ -607,3 +621,24 @@ def test_node_terminal_sends_resizes_reads_and_closes():
     assert data == b"hello"
     assert terminal.closed is True
     terminal.close()
+
+
+def test_monitor_reads_attached_node_snapshot_over_grpc():
+    host = _DiagnosticsHost(project_name="proj")
+    sat, _, link = _wire_isl(host)
+    sat.grpc_client = object()
+    sat.project_id = "prj"
+    sat.execute_command = MagicMock(return_value='{"eth1":456}')
+    assert host.monitor_links()[0]["value"] == link.tx == 456
+    sat.execute_command.assert_called_once_with(
+        ["tail", "-n", "1", "--", "/tmp/interfaces/proj.Sat0"]
+    )
+
+
+def test_tcpdump_probe_reports_rpc_failure(caplog):
+    import grpc
+
+    host, sat = _node_host()
+    sat.execute_command.side_effect = grpc.RpcError("connection lost")
+    assert not host.is_running_tcpdump()
+    assert "connection lost" in caplog.text

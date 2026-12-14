@@ -139,9 +139,9 @@ assert response.status.code == netem_pb2.OK
 print(response.stdout.decode(), response.exitCode)
 ```
 
-`Node.execute_command()` sends commands here when a gRPC client is attached
-and the call is not detached. If the server returns `UNIMPLEMENTED`, it falls
-back to docker-py. Non-zero exit codes raise unless listed in `ok_exit_codes`.
+`Node.execute_command()` uses NodeRun for both synchronous and detached
+commands. Unexpected exit codes raise unless listed in `ok_exit_codes`.
+The server must support NodeRun.
 
 #### `NodeExec`
 
@@ -269,7 +269,7 @@ SatGoNetEm distinguishes three failure classes:
 
 | Condition | Handling |
 |---|---|
-| `grpc.RpcError` with `UNIMPLEMENTED` | Feature-detect and fall back (LinkUpdateMany → LinkUpdate; RouteInstall → NodeRun; NodeRun → docker) |
+| `grpc.RpcError` with `UNIMPLEMENTED` | Feature-detect and fall back (LinkUpdateMany → LinkUpdate; RouteInstall → NodeRun) |
 | Other `grpc.RpcError` | Propagate or log, depending on the call site |
 | `status.code == ERROR` | Raise `RuntimeError` with `status.error` |
 

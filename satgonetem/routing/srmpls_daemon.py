@@ -591,7 +591,7 @@ class SRMPLSDaemon(RoutingDaemon):
                     f"Expected GroundStation in ground_stations, got {type(unexpected)}"
                 )
 
-        if gs_src.container is None:
+        if not gs_src.is_attached:
             return
 
         graph = self.topology.get_current_graph()

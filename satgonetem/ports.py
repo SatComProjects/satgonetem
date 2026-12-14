@@ -83,42 +83,22 @@ class GoNetEmGrpcClientFactory:
         return _GrpcConnection(channel, netem_grpc.NetemStub(channel))
 
 
-class ContainerRuntime(Protocol):
-    """Container lookup and command execution."""
-
-    def get(self, name: str) -> Any: ...
-
-    def pid(self, container: Any) -> int | None: ...
-
-    def exec(
-        self, container: Any, command: list[str], detach: bool = False
-    ) -> tuple[int, Any]: ...
-
-
-class DockerContainerRuntime:
-    """Default container adapter backed by the Docker SDK."""
-
-    def __init__(self) -> None:
-        self._client = None
-
-    def _get_client(self):
-        if self._client is None:
-            import docker
-
-            self._client = docker.from_env()
-        return self._client
-
-    def get(self, name: str) -> Any:
-        return self._get_client().containers.get(name)
-
-    def pid(self, container: Any) -> int | None:
-        pid = container.attrs.get("State", {}).get("Pid")
-        return int(pid) if pid else None
-
-    def exec(
-        self, container: Any, command: list[str], detach: bool = False
-    ) -> tuple[int, Any]:
-        return container.exec_run(cmd=command, detach=detach)
+def local_container_pid(project_id: str, node: str) -> int:
+    """Look up a host-local namespace for optional HIL wiring only."""
+    if not project_id:
+        raise RuntimeError(f"{node} is not attached to a project")
+    try:
+        from docker import DockerClient
+    except ImportError as exc:
+        raise RuntimeError("Local namespace wiring requires satgonetem[hil]") from exc
+    client = DockerClient(base_url="unix:///var/run/docker.sock", timeout=5)
+    try:
+        state = client.containers.get(f"ntm{project_id}.{node}").attrs["State"]
+        if not state["Running"] or state["Pid"] <= 0:
+            raise RuntimeError(f"{node} is not running")
+        return int(state["Pid"])
+    finally:
+        client.close()
 
 
 class NetworkNamespace(Protocol):
@@ -257,8 +237,6 @@ class LinuxNetworkNamespace:
 
 __all__ = [
     "CommandRunner",
-    "ContainerRuntime",
-    "DockerContainerRuntime",
     "GoNetEmGrpcClientFactory",
     "GrpcClientFactory",
     "GrpcConnection",
@@ -267,4 +245,5 @@ __all__ = [
     "ProcessRunner",
     "SubprocessRunner",
     "default_runner",
+    "local_container_pid",
 ]

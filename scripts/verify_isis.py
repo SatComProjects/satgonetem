@@ -7,7 +7,7 @@ Segment Routing MPLS labels, and IPv4 routes, then verifies ICMP reachability.
 
 Examples:
     .venv/bin/python scripts/verify_isis.py
-    .venv/bin/python scripts/verify_isis.py --transport docker
+    .venv/bin/python scripts/verify_isis.py --transport grpc
 """
 
 from __future__ import annotations
@@ -69,7 +69,6 @@ def main() -> int:
     return run_routing_verification(
         simulation_name="VerifyISIS",
         routing_method="dynamic-isis",
-        transport=args.transport,
         convergence_timeout=args.convergence_timeout,
         verify_control_plane=_verify_isis,
     )

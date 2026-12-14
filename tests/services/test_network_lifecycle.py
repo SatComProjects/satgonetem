@@ -99,10 +99,10 @@ def test_start_gonetem_starts_the_link_monitor_on_each_satellite():
     topology = DummyTopology()
     sat = SimpleNamespace(
         name="Sat0",
-        container=object(),
+        is_attached=True,
         start_net_logger=MagicMock(),
     )
-    gnd = SimpleNamespace(name="Gnd0", container=object())
+    gnd = SimpleNamespace(name="Gnd0", is_attached=True)
     topology.satellites = {0: sat}
     topology.ground_stations = {0: gnd}
     topology.links = {}
@@ -124,7 +124,7 @@ def test_start_gonetem_continues_when_a_link_monitor_fails():
     topology = DummyTopology()
     sat = SimpleNamespace(
         name="Sat0",
-        container=object(),
+        is_attached=True,
         start_net_logger=MagicMock(side_effect=RuntimeError("docker unavailable")),
     )
     topology.satellites = {0: sat}
@@ -148,7 +148,7 @@ def test_stop_gonetem_stops_monitors_before_closing_the_project():
     calls = []
     sat = SimpleNamespace(
         name="Sat0",
-        container=object(),
+        is_attached=True,
         stop_net_logger=lambda project: calls.append(("stop", project)),
     )
     topology.satellites = {0: sat}
@@ -167,7 +167,7 @@ def test_force_stop_gonetem_stops_monitors_before_force_closing():
     calls = []
     sat = SimpleNamespace(
         name="Sat0",
-        container=object(),
+        is_attached=True,
         stop_net_logger=lambda project: calls.append(("stop", project)),
     )
     topology.satellites = {0: sat}
@@ -255,15 +255,13 @@ def test_stop_gonetem_clears_backend_link_tracking_and_node_runtime_handles():
     topology = DummyTopology()
     sat = SimpleNamespace(
         name="Sat0",
-        container=object(),
-        container_pid=1234,
+        is_attached=True,
         grpc_client=object(),
         project_id="proj-1",
     )
     gnd = SimpleNamespace(
         name="Gnd0",
-        container=object(),
-        container_pid=5678,
+        is_attached=True,
         grpc_client=object(),
         project_id="proj-1",
     )
@@ -283,8 +281,6 @@ def test_stop_gonetem_clears_backend_link_tracking_and_node_runtime_handles():
     assert topology._failed_link_updates == set()
     assert topology._link_update_many_unavailable is False
     for node in (sat, gnd):
-        assert node.container is None
-        assert node.container_pid is None
         assert node.grpc_client is None
         assert node.project_id is None
 
@@ -293,15 +289,13 @@ def test_force_stop_gonetem_clears_backend_link_tracking_and_node_runtime_handle
     topology = DummyTopology()
     sat = SimpleNamespace(
         name="Sat0",
-        container=object(),
-        container_pid=1234,
+        is_attached=True,
         grpc_client=object(),
         project_id="proj-1",
     )
     gnd = SimpleNamespace(
         name="Gnd0",
-        container=object(),
-        container_pid=5678,
+        is_attached=True,
         grpc_client=object(),
         project_id="proj-1",
     )
@@ -321,8 +315,6 @@ def test_force_stop_gonetem_clears_backend_link_tracking_and_node_runtime_handle
     assert topology._failed_link_updates == set()
     assert topology._link_update_many_unavailable is False
     for node in (sat, gnd):
-        assert node.container is None
-        assert node.container_pid is None
         assert node.grpc_client is None
         assert node.project_id is None
 
@@ -380,8 +372,7 @@ def test_failed_start_gonetem_clears_runtime_handles_when_force_close_succeeds()
     topology = DummyTopology()
     sat = SimpleNamespace(
         name="Sat0",
-        container=object(),
-        container_pid=1234,
+        is_attached=True,
         grpc_client=object(),
         project_id="proj-1",
     )
@@ -410,8 +401,6 @@ def test_failed_start_gonetem_clears_runtime_handles_when_force_close_succeeds()
     assert topology.project_id is None
     assert topology.client is None
     assert topology.request is None
-    assert sat.container is None
-    assert sat.container_pid is None
     assert sat.grpc_client is None
     assert sat.project_id is None
 

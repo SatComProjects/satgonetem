@@ -7,10 +7,7 @@ addresses across a GSL and an ISL.
 
 Examples:
     .venv/bin/python scripts/verify_connectivity.py
-    .venv/bin/python scripts/verify_connectivity.py --transport docker
-
-``--transport docker`` bypasses GoNetEm NodeRun and executes commands with
-docker-py.  Use it when the GoNetEm server cannot nsenter into containers.
+    .venv/bin/python scripts/verify_connectivity.py --transport grpc
 """
 
 from __future__ import annotations
@@ -56,7 +53,7 @@ def _wait_for_ping(flow) -> object:
     return flow.results()
 
 
-def run(transport: str) -> int:
+def run() -> int:
     project = create_empty_project(
         simulation_name="AddressConnectivity",
         start_date="03/11/2026 13:00:00",
@@ -94,19 +91,6 @@ def run(transport: str) -> int:
     try:
         print("starting GoNetEm ...", flush=True)
         topology.start_gonetem()
-
-        if transport == "docker":
-            missing = []
-            for node in (sat0, sat1, gs):
-                if node.container is None:
-                    missing.append(node.name)
-                # Force docker-py instead of GoNetEm NodeRun.
-                node.grpc_client = None
-            if missing:
-                raise RuntimeError(
-                    "launcher did not attach docker containers: "
-                    + ", ".join(missing)
-                )
 
         print("pushing planned addresses ...", flush=True)
         topology.set_ip_addresses()
@@ -155,12 +139,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--transport",
-        choices=("grpc", "docker"),
+        choices=("grpc",),
         default="grpc",
         help="command transport for container operations (default: grpc)",
     )
-    args = parser.parse_args()
-    return run(args.transport)
+    parser.parse_args()
+    return run()
 
 
 if __name__ == "__main__":

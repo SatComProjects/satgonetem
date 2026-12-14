@@ -28,13 +28,8 @@ TopologyManager calls teardown_link on the old link and setup_link on the
 new one. HILManager tears down the bridge, rebuilds it with the same
 hardware interface enslaved to the new satellite's veth.
 
-PID resolution: satellite container PIDs are resolved from node.container
-at call time and refreshed into node.container_pid. When no container is
-attached, node.container_pid (set during start_containers) is used as a
-fallback. If Docker cannot refresh the attached container's state, the
-cached PID is used as a last resort so teardown can still remove the veth;
-the cached PID may be stale (a PID-reuse race at namespace entry).
-HILManager does not depend on any launcher class internally.
+HIL requires the optional hil extra and a local daemon sharing host PIDs.
+Only explicit HIL operations look up a satellite PID.
 
 Privileges required:
   CAP_SYS_ADMIN (setns into container namespaces, nsenter)
@@ -45,10 +40,11 @@ import ctypes
 import errno
 import logging
 import subprocess
+from collections.abc import Callable
 
 from pyroute2 import IPRoute
 
-from satgonetem.ports import CommandRunner, default_runner
+from satgonetem.ports import CommandRunner, default_runner, local_container_pid
 
 CLONE_NEWNET = 0x40000000
 HOST_NS_PATH = "/proc/1/ns/net"
@@ -126,13 +122,8 @@ class HILManager:
       - Calling HILManager.wire_links(), setup_link(), teardown_link(),
         update_link(), and teardown_all() for HIL-managed links.
 
-    Satellite container PIDs are resolved from node.container at call time
-    and refreshed into node.container_pid, so a restarted container is not
-    mistaken for a stale PID. Without an attached container, the
-    launcher-populated node.container_pid is used. If the attached container
-    cannot be refreshed, the cached PID is used as a bounded-cleanup
-    fallback, accepting a residual PID-reuse race. No launcher reference is
-    held internally.
+    Resolve the current host PID on each operation. Legacy endpoints without
+    a project may provide their own container handle or cached PID.
 
     Attributes:
         _gnd_hardware_map (dict[str, str]): Maps ground station node names
@@ -156,6 +147,7 @@ class HILManager:
         netem_limit: int = 1000,
         txqueuelen: int = 1000,
         command_runner: CommandRunner | None = None,
+        pid_resolver: Callable[[str, str], int] = local_container_pid,
     ) -> None:
         """
         Initialise the HIL manager.
@@ -175,6 +167,7 @@ class HILManager:
         self._gnd_capacity_kbps: int = gnd_capacity_kbps
         self._netem_limit: int = netem_limit
         self._txqueuelen: int = txqueuelen
+        self._pid_resolver = pid_resolver
         self._command_runner: CommandRunner = command_runner or default_runner
         self._hil_bridges: dict[str, str] = {}
         self._hil_veths: dict[str, str] = {}
@@ -280,32 +273,21 @@ class HILManager:
 
     @staticmethod
     def _cached_sat_pid(sat) -> int | None:
-        """Return the launcher-cached container PID, or None when unusable."""
+        """Return a legacy endpoint’s cached container PID, or None when unusable."""
         return HILManager._positive_int(getattr(sat, "container_pid", 0)) or None
 
     def _resolve_sat_pid(self, sat) -> int | None:
         """Return the satellite container's current network-namespace PID.
 
-        Reads ``node.container`` at call time and refreshes
-        ``node.container_pid`` so a restarted container (possibly with a
-        recycled PID) is not confused with a stale snapshot. Without an
-        attached container, the launcher-populated ``container_pid`` is used
-        as a fallback.
-
-        When Docker cannot refresh the container state, the cached
-        ``container_pid`` is used if it is a positive int. This keeps teardown
-        able to remove the veth after the container state became unavailable,
-        but accepts a residual TOCTOU risk: the cached PID may have been
-        recycled by an unrelated process before ``nsenter`` runs. A container
-        reported as stopped is never used.
-
-        Args:
-            sat: Satellite node endpoint of the HIL link.
-
-        Returns:
-            The current PID, or None when the container is known stopped, its
-            refreshed state is unusable, or no cached PID is available.
+        Never reuse cached PIDs for project nodes after a lookup failure.
         """
+        project_id = getattr(sat, "project_id", None)
+        if isinstance(project_id, str) and project_id:
+            try:
+                return self._pid_resolver(project_id, sat.name)
+            except Exception as exc:
+                logging.error("HIL: cannot resolve local PID for %s: %s", sat.name, exc)
+                return None
         container = getattr(sat, "container", None)
         attrs = getattr(container, "attrs", None) if container is not None else None
         if isinstance(attrs, dict):
@@ -736,9 +718,7 @@ class HILManager:
         Called by TopologyManager for HIL ground station links during
         initial wiring (wire_links) and on handover arrival (add_link).
 
-        Requires a running satellite container: the PID is resolved from
-        node.container at call time (refreshing node.container_pid), or
-        falls back to node.container_pid when no container is attached.
+        Resolve the running satellite's host PID at call time.
 
         Args:
             link: A GroundStationLink whose ground station endpoint is

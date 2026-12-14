@@ -8,7 +8,7 @@ reachability across all hops.
 
 Examples:
     .venv/bin/python scripts/verify_srmpls.py
-    .venv/bin/python scripts/verify_srmpls.py --transport docker
+    .venv/bin/python scripts/verify_srmpls.py --transport grpc
 """
 
 from __future__ import annotations
@@ -44,7 +44,6 @@ def main() -> int:
     return run_routing_verification(
         simulation_name="VerifySRMPLS",
         routing_method="sr-mpls",
-        transport=args.transport,
         convergence_timeout=args.convergence_timeout,
         verify_control_plane=_verify_srmpls,
     )

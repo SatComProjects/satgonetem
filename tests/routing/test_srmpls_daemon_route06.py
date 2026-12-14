@@ -26,7 +26,7 @@ def make_node(node_id=7, name="GS1"):
     node = MagicMock()
     node.id = node_id
     node.name = name
-    node.container = object()
+    node.is_attached = True
     node.execute_command = MagicMock(return_value="")
     return node
 
@@ -101,7 +101,7 @@ class TestFlushNodeRoute06:
     def test_node_without_container_is_skipped(self):
         daemon = make_daemon()
         node = make_node()
-        node.container = None
+        node.is_attached = False
 
         daemon._flush_node(node)
 

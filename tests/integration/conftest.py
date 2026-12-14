@@ -1,6 +1,6 @@
 """Fixtures for the live integration tier.
 
-Every fixture here talks to real Docker/GoNetEm resources. Prerequisite
+These fixtures use live GoNetEm resources. Prerequisite
 failures are hard failures with remediation, never skips.
 """
 
@@ -34,11 +34,7 @@ _CAP_SYS_ADMIN = 21
 @pytest.fixture(scope="session")
 def live_env() -> Iterator[LiveEnvironment]:
     """Return the verified live environment or fail with every missing item."""
-    environment = require_live_environment()
-    try:
-        yield environment
-    finally:
-        environment.docker.close()
+    yield require_live_environment()
 
 
 def _read_tle(path: Path, count: int) -> list[dict[str, str]]:
@@ -126,7 +122,7 @@ def live_topology(
     finally:
         if project_id is None:
             project_id = getattr(topology, "project_id", None)
-        teardown_live_topology(topology, live_env.docker, project_id)
+        teardown_live_topology(topology, live_env.server_address, project_id)
 
 
 def _effective_capabilities() -> int:

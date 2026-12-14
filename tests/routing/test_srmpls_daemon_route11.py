@@ -88,7 +88,7 @@ class _Node:
     def __init__(self, node_id: int, name: str) -> None:
         self.id = node_id
         self.name = name
-        self.container = object()
+        self.is_attached = True
         self.interfaces: list = []
         self.kernel = _Kernel()
 

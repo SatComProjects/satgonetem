@@ -1487,3 +1487,13 @@ def test_create_veth_opens_thread_self_netns(monkeypatch: pytest.MonkeyPatch) ->
     assert manager._create_veth("Sat0", 4242, 0) is True
     assert "/proc/thread-self/ns/net" in opened
     assert "/proc/self/ns/net" not in opened
+
+
+def test_hil_resolves_local_pid_only_when_requested():
+    resolve = MagicMock(return_value=123)
+    manager = HILManager({"Gnd0": "eth0"}, pid_resolver=resolve)
+    resolve.assert_not_called()
+    sat = SimpleNamespace(name="Sat1", project_id="prj")
+    assert manager._resolve_sat_pid(sat) == 123
+    resolve.assert_called_once_with("prj", "Sat1")
+    assert not hasattr(sat, "container_pid")

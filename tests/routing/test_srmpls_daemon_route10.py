@@ -129,7 +129,8 @@ def _make_satellite(node_id: int, loopback: str) -> Satellite:
     sat = Satellite(f"Sat{node_id}")
     sat.set_addressable(True)
     sat.loopback.set_ip(loopback)
-    sat.container = object()
+    sat.grpc_client = object()
+    sat.project_id = "prj"
     sat.kernel = _FakeKernel()
     sat.execute_command = sat.kernel.execute
     return sat
@@ -138,7 +139,8 @@ def _make_satellite(node_id: int, loopback: str) -> Satellite:
 def _make_ground_station(node_id: int, loopback: str, kernel=None) -> GroundStation:
     gs = GroundStation(f"Gnd{node_id}")
     gs.loopback.set_ip(loopback)
-    gs.container = object()
+    gs.grpc_client = object()
+    gs.project_id = "prj"
     gs.kernel = kernel if kernel is not None else _FakeKernel()
     gs.execute_command = gs.kernel.execute
     return gs

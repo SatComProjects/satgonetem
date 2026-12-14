@@ -49,7 +49,8 @@ class _FakeTopology:
 def _make_gs(name, loopback_ip, container=True):
     gs = GroundStation(name)
     if container:
-        gs.container = object()
+        gs.grpc_client = object()
+        gs.project_id = "prj"
     gs.loopback.set_ip(loopback_ip)
     gs.execute_command = MagicMock(return_value="")
     return gs

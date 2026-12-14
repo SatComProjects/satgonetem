@@ -96,26 +96,14 @@ HIL and handles only satellites and non-HIL ground stations.
 
 ## PID Resolution
 
-HILManager resolves the satellite container PID from `node.container` at call
-time, reloading the container state and refreshing `node.container_pid`. This
-prevents a stale PID (left behind by a container restart or PID reuse) from
-sending `nsenter` into the wrong network namespace.
+Install `satgonetem[hil]` on the Linux host running the node containers.
+Physical wiring needs local PIDs and access to `/var/run/docker.sock`.
+A remote daemon or nested PID namespace cannot provide these host PIDs.
 
-- A container reported as stopped is never used. The operation logs an error
-  and skips PID-dependent work: `teardown_link` still deletes the bridge but
-  does not attempt veth deletion, while `setup_link` and `update_link` do
-  nothing.
-- If Docker cannot refresh the container state and `node.container_pid` holds
-  a positive cached PID, the cached PID is used as a fallback. This keeps
-  teardown able to remove the veth after the container state became
-  unavailable. The tradeoff is a residual TOCTOU risk: the cached PID may be
-  recycled by another process between resolution and `nsenter`.
-- If the refresh fails and no cached PID is available, the operation reports a
-  clear error. `teardown_link` still removes the bridge and skips veth
-  deletion; `setup_link` and `update_link` do nothing.
-
-When no container object is attached, the launcher-populated
-`node.container_pid` is used.
+For each operation the injected `pid_resolver` looks up the current PID of
+`ntm<project_id>.<node>`. If lookup fails or the container has stopped, HIL
+skips namespace entry and reports the failure. Ordinary project startup
+does not perform this lookup.
 
 ## Handovers
 

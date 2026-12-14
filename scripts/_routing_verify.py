@@ -139,7 +139,6 @@ def run_routing_verification(
     *,
     simulation_name: str,
     routing_method: str,
-    transport: str,
     convergence_timeout: float,
     verify_control_plane: Callable[[VerifyTopology, float], None],
 ) -> int:
@@ -150,17 +149,6 @@ def run_routing_verification(
     try:
         print(f"[{routing_method}] starting GoNetEm ...", flush=True)
         topology.start_gonetem()
-
-        if transport == "docker":
-            missing = []
-            for node in env.all_nodes:
-                if node.container is None:
-                    missing.append(node.name)
-                node.grpc_client = None
-            if missing:
-                raise RuntimeError(
-                    "launcher did not attach docker containers: " + ", ".join(missing)
-                )
 
         print(f"[{routing_method}] pushing planned addresses ...", flush=True)
         topology.set_ip_addresses()
@@ -218,7 +206,7 @@ def parse_args(description: str) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument(
         "--transport",
-        choices=("grpc", "docker"),
+        choices=("grpc",),
         default="grpc",
         help="command transport for container operations (default: grpc)",
     )

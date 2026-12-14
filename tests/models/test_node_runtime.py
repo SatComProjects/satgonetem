@@ -1,71 +1,74 @@
-"""Tests for Node container/namespace port injection."""
+"""GoNetEm command execution without a host Docker daemon."""
 
-from __future__ import annotations
-
+import shlex
 from unittest.mock import MagicMock
 
 import pytest
 
-from satgonetem.ports import DockerContainerRuntime
+from satgonetem.proto import netem_pb2
 from tests.support import make_satellite
+
 
 pytestmark = pytest.mark.unit
 
 
-def test_node_execute_command_docker_uses_container_runtime():
-    node = make_satellite("Sat0")
-    node.container = object()
-    runtime = MagicMock()
-    runtime.exec.return_value = (0, b"ok\n")
-    node.container_runtime = runtime
-
-    assert node.execute_command_docker("uptime") == "ok"
-    runtime.exec.assert_called_once()
-    assert runtime.exec.call_args.args[1] == ["sh", "-c", "uptime"]
+@pytest.fixture
+def node():
+    sat = make_satellite("Sat0")
+    sat.grpc_client = MagicMock()
+    sat.project_id = "abc"
+    sat.grpc_client.NodeRun.return_value = netem_pb2.NodeRunResponse(stdout=b"ok\n")
+    return sat
 
 
-def test_node_execute_command_docker_propagates_exit_code():
-    node = make_satellite("Sat0")
-    node.container = object()
-    runtime = MagicMock()
-    runtime.exec.return_value = (2, b"bad")
-    node.container_runtime = runtime
+def test_attachment_requires_both_handles(node):
+    assert node.is_attached
+    node.project_id = ""
+    assert not node.is_attached
+    with pytest.raises(RuntimeError, match="not attached"):
+        node.execute_command("uptime")
+    node.grpc_client.NodeRun.assert_not_called()
+    node.project_id = "abc"
+    node.grpc_client = None
+    assert not node.is_attached
 
-    with pytest.raises(RuntimeError, match="exit 2"):
-        node.execute_command_docker("false")
+
+def test_node_run(node):
+    assert node.execute_command("uptime") == "ok"
+    node.grpc_client.NodeRun.assert_called_once_with(
+        netem_pb2.NodeRunRequest(prjId="abc", node="Sat0", cmd=["sh", "-c", "uptime"])
+    )
+    node.grpc_client.NodeRun.return_value = netem_pb2.NodeRunResponse(
+        exitCode=2, stderr=b"bad"
+    )
+    with pytest.raises(RuntimeError, match="exit 2.*bad"):
+        node.execute_command("false")
 
 
-def test_create_dummy_interface_delegates_to_namespace():
-    node = make_satellite("Sat0")
-    node.container = object()
-    node.container_runtime = MagicMock()
-    node.container_runtime.pid.return_value = 123
-    node.network_namespace = MagicMock()
+@pytest.mark.parametrize("command", ["echo 'a b' && sleep 1", ["echo", "a'; exit 1"]])
+def test_detach_uses_node_run(node, command):
+    assert node.execute_command(command, detach=True) == ""
+    request = node.grpc_client.NodeRun.call_args.args[0]
+    assert request.prjId == "abc" and request.node == "Sat0"
+    assert request.cmd[:2] == ["sh", "-c"]
+    argv = ["sh", "-c", command] if isinstance(command, str) else command
+    assert request.cmd[2] == f"nohup {shlex.join(argv)} </dev/null >/dev/null 2>&1 &"
 
+
+def test_create_dummy_interface(node):
     node.create_dummy_interface("dummy0")
+    assert node.grpc_client.NodeRun.call_args.args[0].cmd == [
+        "sh",
+        "-c",
+        "ip link add dummy0 type dummy && ip link set dummy0 up",
+    ]
 
-    assert node.container_pid == 123
-    node.network_namespace.create_dummy_interface.assert_called_once_with(123, "dummy0")
 
-
-def test_connect_to_delegates_to_namespace():
-    source = make_satellite("Sat0")
+def test_explicit_local_veth_uses_injected_pid_lookup(node):
     target = make_satellite("Sat1")
-    source.container_pid = 10
-    target.container_pid = 11
-    source.network_namespace = MagicMock()
-
-    source.connect_to(target, "eth0", "eth1")
-
-    source.network_namespace.create_veth.assert_called_once_with(10, 11, "eth0", "eth1")
-
-
-def test_docker_container_runtime_uses_container_attrs_and_exec():
-    container = MagicMock()
-    container.attrs = {"State": {"Pid": "42"}}
-    container.exec_run.return_value = (0, b"out")
-    runtime = DockerContainerRuntime()
-
-    assert runtime.pid(container) == 42
-    assert runtime.exec(container, ["true"]) == (0, b"out")
-    container.exec_run.assert_called_once_with(cmd=["true"], detach=False)
+    target.project_id = node.project_id
+    node.network_namespace = MagicMock()
+    lookup = MagicMock(side_effect=[10, 11])
+    node.connect_to(target, "eth0", "eth1", pid_resolver=lookup)
+    assert [c.args for c in lookup.call_args_list] == [("abc", "Sat0"), ("abc", "Sat1")]
+    node.network_namespace.create_veth.assert_called_once_with(10, 11, "eth0", "eth1")

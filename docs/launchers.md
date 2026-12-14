@@ -20,7 +20,7 @@ Hardware-in-the-loop links are **not** a launcher: they are handled by
 | `gonetem_client.py` | gRPC connection, link requests, capacities |
 | `gonetem_lifecycle.py` | Start/wire/link/close orchestration |
 | `gonetem_control.py` | Optional node/interface/snapshot control RPCs |
-| `gonetem_cleanup.py` | Docker cleanup and force-close |
+| `gonetem_cleanup.py` | Project-scoped gRPC close retry |
 | `gonetem_project.py` | `network.yml` and `.gnet` generation |
 | `hil_manager.py` | `HILManager` (standalone, not a `NetworkLauncher`) |
 
@@ -120,8 +120,7 @@ expected to run on the same trusted host. The channel is closed by
 2. Generate `project.gnet` from the current topology.
 3. `ProjectOpen` with the archive bytes; store the returned project ID.
 4. Consume the `TopologyRun` server stream, forwarding progress events.
-5. Attach container handles and PIDs to nodes through `ContainerRuntime`, and set
-   `node.grpc_client` / `node.project_id` for `NodeRun` execution.
+5. Set `node.grpc_client` and `node.project_id` for `NodeRun` execution.
 6. Return `(container_time, link_time)` in seconds.
 
 On failure, `_cleanup_failed_start()` best-effort force-closes the project and
@@ -257,7 +256,7 @@ backend lacks it.
 
 | Manager method | Behaviour |
 |---|---|
-| `restart_node(node_name)` | Calls the backend, then clears `node.container` / `node.container_pid`; the next reconfigure must reapply addressing, routing, and qdiscs |
+| `restart_node(node_name)` | Retains the project binding. Reapply addressing, routing and qdiscs after restart. |
 | `set_interface_state(node_name, interface, up)` | Accepts an `Interface`, emulator name, or `ethN`; maps it to the integer `ifIndex` by requiring `eth<digits>` (loopbacks and malformed names are rejected) |
 | `set_link_state(link, up)` | Sets `link.admin_up`, calls `NodeSetIfState` on both endpoints, and updates both peer interface flags; a later topology tick cannot overwrite the admin state because `update_interfaces_state()` uses `is_active and admin_up` |
 | `stop_all_nodes()` | Stops a running simulation loop first (without holding the simulation lock across `stop()`), then calls `TopologyStopAll` |
@@ -279,32 +278,13 @@ so LinkOps keeps the operation pending for retry.
 `close_project()` streams `ProjectClose`, reports progress, closes the gRPC
 channel, and clears the client. It is a no-op if no project is open.
 
-`force_close_project()` is the recovery path:
-
-1. List Docker containers with `docker ps -a`.
-2. Keep only names equal to `ntm<project_id>` or starting with
-   `ntm<project_id>.` (the exact project prefix; a bare `ntm` filter would
-   match every project on the host).
-3. `docker stop -t 0` and `docker rm` those containers.
-4. Call `ProjectClose`, drain the server-streaming response with a 10-second
-   deadline (`FORCE_CLOSE_TIMEOUT_SECONDS`). Draining lets the server finish the
-   close before the transport disappears. The RPC is skipped when the client was
-   already cleared by a failed `close_project()`; container cleanup still runs
-   from the retained project id. On success the channel is closed; a failed
-   `ProjectClose` retains the transport so the RPC can be retried, while a
-   Docker-only failure closes it because only container cleanup remains.
-
-It is used by `start_gonetem()` after a failed launch and by
-`TopologyManager.force_stop_gonetem()`. When the project ID is empty,
-container cleanup is skipped rather than risking a host-wide match, and the
-transport is closed because no retry can target a project. The method is
-best-effort and returns `bool`: Docker and RPC failures are logged rather than
-raised, and `False` means at least one cleanup step failed, so callers must not
-assume the project closed cleanly. A failed `ProjectClose` retains the request
-and transport for a retry; a Docker-only failure keeps the request (container
-cleanup can be retried) but closes the transport. It returns `True` when cleanup
-is confirmed, including when there was nothing to clean (no retained request or
-no matching containers).
+`force_close_project()` retries `ProjectClose` for the retained project ID,
+reconnecting if needed. It drains the progress stream with a ten-second
+deadline and checks the reported node totals. Success clears the request
+and closes the channel. An absent request is already clean. An empty ID,
+RPC error or incomplete close returns `False`. A failed RPC retains the
+request for another retry. Cleanup never invokes the server-wide
+`ServerCleanContainers` operation.
 
 ## Using the launcher directly
 
@@ -353,9 +333,8 @@ is resolved dynamically for compatibility.
 | `cannot reach server ...` | `gonetem-server` is not running, or `gonetem_server` points at the wrong address |
 | `ProjectOpen returned an empty project id` | Server version/protocol mismatch; check `gonetem-server --version` |
 | `LinkUpdateMany is not implemented by the server` | Older server; the service layer falls back to per-link `LinkUpdate` |
-| `could not attach container for SatN` | Docker name `ntm<project>.<node>` was not found; container startup may have failed, or the Docker socket is inaccessible |
-| `NodeRun` fails with `UNIMPLEMENTED` | Older server; `Node.execute_command()` falls back to docker-py |
-| `force_close_project` leaves containers | The project ID was empty, or Docker was unreachable; clean up `ntm*` containers manually |
+| `NodeRun` fails with `UNIMPLEMENTED` | Upgrade the server to a version with NodeRun support |
+| `force_close_project` leaves containers | Check server connectivity and retry closing the specific project ID |
 
 Relevant tests: `tests/launchers/test_gonetem_launcher.py`,
 `tests/launchers/test_gonetem_launcher_launch02.py`, and

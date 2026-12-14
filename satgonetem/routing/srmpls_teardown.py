@@ -66,7 +66,7 @@ class SRMPLSTeardown:
         Args:
             node: The node whose routes should be flushed.
         """
-        if node.container is None:
+        if not node.is_attached:
             return
 
         cached_commands: list[str] = []
@@ -118,7 +118,7 @@ class SRMPLSTeardown:
             futures = {
                 pool.submit(flush_node, node): node
                 for node in node_list
-                if node.container
+                if node.is_attached
             }
             for fut in as_completed(futures):
                 node = futures[fut]

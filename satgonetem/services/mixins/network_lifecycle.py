@@ -255,7 +255,7 @@ class NetworkLifecycleMixin:
             node
             for node in nodes
             if callable(getattr(node, "start_net_logger", None))
-            and getattr(node, "container", None) is not None
+            and getattr(node, "is_attached", False)
         ]
         if not satellites:
             return
@@ -287,7 +287,7 @@ class NetworkLifecycleMixin:
             node
             for node in getattr(self, "satellites", {}).values()
             if callable(getattr(node, "stop_net_logger", None))
-            and getattr(node, "container", None) is not None
+            and getattr(node, "is_attached", False)
         ]
         if not satellites:
             return
@@ -489,12 +489,12 @@ class NetworkLifecycleMixin:
         self._link_update_many_unavailable = False
 
     def _clear_node_runtime_handles(self) -> None:
-        """Clear per-session container and gRPC handles from all nodes."""
+        """Clear per-session gRPC handles from all nodes."""
         nodes = list(getattr(self, "satellites", {}).values()) + list(
             getattr(self, "ground_stations", {}).values()
         )
         for node in nodes:
-            for attr in ("container", "container_pid", "grpc_client", "project_id"):
+            for attr in ("grpc_client", "project_id"):
                 if hasattr(node, attr):
                     setattr(node, attr, None)
 
