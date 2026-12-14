@@ -1,6 +1,6 @@
 # Link Budget Physics and RF Model
 
-This document describes the complete physical chain implemented in `satgonetem/link_budget/` to compute one-way satellite-ground capacities for both **downlink** (satellite $\to$ ground station) and **uplink** (ground station $\to$ satellite).
+This document describes the complete physical chain implemented in `satgonetem/link_budget/` to compute one-way satellite-ground capacities for both **downlink** (satellite to ground station) and **uplink** (ground station to satellite).
 
 > For MODCOD / 5G NR MCS tables, see [link_budget_modcod.md](link_budget_modcod.md).  
 > For step-by-step usage, see [link_budget_guide.md](link_budget_guide.md).
@@ -9,30 +9,47 @@ This document describes the complete physical chain implemented in `satgonetem/l
 
 ## Overview of the RF Chain
 
-$$\text{Geometry } (\varepsilon, d) \;\longrightarrow\; \text{TX EIRP} \;\longrightarrow\; \text{FSPL} + A_{\text{atm}} + L_{\text{misc}} \;\longrightarrow\; \text{RX } G/T \;\longrightarrow\; \frac{C}{N_0} \;\longrightarrow\; \text{MCS / MODCOD} \;\longrightarrow\; \text{Capacity (kbps)}$$
+```text
+WGS-84 Geometry (elevation, slant range)
+  -> TX EIRP
+  -> FSPL + Atmospheric / Dynamic Rain Fade + Pointing Loss
+  -> RX G/T (with RX losses + downlink sky noise)
+  -> C/N0 -> Interference C/(N+I) -> Residual Doppler ICI
+  -> MCS / MODCOD Strategy
+  -> Capacity (kbps)
+```
 
 Physical constants (`satgonetem/link_budget/constants.py`):
-- Speed of light: $c = 299\,792\,458\;\text{m/s}$
-- Boltzmann constant: $k_B = 1.380\,649 \times 10^{-23}\;\text{J/K}$ ($10\log_{10} k_B \approx -228.60\;\text{dBW/(Hz}\cdot\text{K)}$)
+- Speed of light: `c = 299,792,458 m/s`
+- Boltzmann constant: `k_B = 1.380649e-23 J/K` (`10 * log10(k_B) ≈ -228.60 dBW/(Hz·K)`)
 
 ---
 
-## 1. Geometry and Elevation Angle
+## 1. WGS-84 Ellipsoid Geometry and Elevation Angle
 
 Implemented in `satgonetem/link_budget/geometry.py`.
 
-Satellite and ground-station geodetic coordinates $(\phi, \lambda, h)$ (latitude, longitude in degrees; altitude in km) are mapped onto a spherical Earth of radius $R_E = 6378.137\;\text{km}$:
+Satellite and ground-station geodetic coordinates `(lat, lon, alt_km)` are converted to **WGS-84 ECEF** Cartesian coordinates using semi-major axis `a = 6378.137 km`, flattening `f = 1 / 298.257223563`, and `e² = f(2 - f)`:
 
-$$r = R_E + h, \qquad \vec{p} = r \begin{pmatrix} \cos\phi\cos\lambda \\ \cos\phi\sin\lambda \\ \sin\phi \end{pmatrix}$$
+$$
+N(\phi) = \frac{a}{\sqrt{1 - e^2 \sin^2\phi}}
+$$
 
-Let $\theta = \arccos\!\left(\frac{\vec{p}_g \cdot \vec{p}_s}{\|\vec{p}_g\|\|\vec{p}_s\|}\right)$ be the Earth central angle between the ground station ($r_g$) and satellite ($r_s$). The elevation angle $\varepsilon$ above the local horizon is:
+$$
+X = (N(\phi) + h)\cos\phi\cos\lambda, \quad Y = (N(\phi) + h)\cos\phi\sin\lambda, \quad Z = \left(N(\phi)(1 - e^2) + h\right)\sin\phi
+$$
 
-$$\varepsilon = \arctan\!\left(\frac{\cos\theta - r_g / r_s}{\sin\theta}\right)$$
+The slant vector from ground station to satellite is projected onto the ground station's local geodetic Up unit vector to obtain the true geodetic elevation angle:
 
-- $\varepsilon > 0^\circ$: satellite is above the horizon.
-- $\varepsilon \le 0^\circ$: satellite is at or below the horizon; `LinkBudgetService` immediately marks the link **physically unclosable** (`0 kbps`).
+$$
+\varepsilon = \operatorname{atan2}\!\left(\vec{\Delta}\cdot\hat{u},\; \left\|\vec{\Delta} - (\vec{\Delta}\cdot\hat{u})\hat{u}\right\|\right)
+$$
 
-Slant range $d$ (in km) is taken from the 3-D Euclidean distance between the two endpoints (`Link.distance / 1000.0`).
+### Minimum Elevation Mask
+
+`LinkBudgetConfig.min_elevation_deg` (default `5.0°`) enforces a minimum elevation mask. Links at or below `0°`, or below `min_elevation_deg`, are immediately marked **physically unclosable** (`0 kbps`, `loss = 100%` in GoNetEm) without invoking ITU-R slant-path models outside their valid range.
+
+`compute_off_axis_angle_deg(...)` also computes the 3-D off-axis separation angle at any receiver between a desired transmitter and an interfering transmitter.
 
 ---
 
@@ -42,19 +59,21 @@ Implemented in `satgonetem/link_budget/antenna.py` and `transmitter.py`.
 
 ### Parabolic Aperture Gain
 
-If `Antenna.gain_db` is not explicitly provided, the boresight gain at carrier frequency $f$ ($\lambda = c / f$) is computed from dish diameter $D$ (m) and aperture efficiency $\eta \in (0, 1]$:
+When `Antenna.gain_db` is not explicitly set, boresight gain at carrier frequency `f` (wavelength `λ = c / f`) is computed from dish diameter `D` (m) and aperture efficiency `η` in `(0, 1]`:
 
-$$G_{\text{linear}} = \eta \left(\frac{\pi D}{\lambda}\right)^2, \qquad G_{\text{dBi}} = 10\log_{10}(G_{\text{linear}})$$
+$$
+G_{\mathrm{linear}} = \eta \left(\frac{\pi D}{\lambda}\right)^2, \qquad G_{\mathrm{dBi}} = 10\log_{10}\!\left(G_{\mathrm{linear}}\right)
+$$
 
 ### Effective Isotropic Radiated Power (EIRP)
 
-If `Antenna.eirp_db` is not explicitly provided:
+When `Antenna.eirp_db` is not explicitly set:
 
-$$\text{EIRP}_{\text{dBW}} = P_{\text{TX, dBW}} + G_{\text{TX, dBi}} - L_{\text{TX, dB}}$$
+$$
+\mathrm{EIRP}_{\mathrm{dBW}} = P_{\mathrm{TX,dBW}} + G_{\mathrm{TX,dBi}} - L_{\mathrm{TX,dB}}
+$$
 
-where:
-- $P_{\text{TX, dBW}}$ is `sspa_output_power_db` in **dBW** ($10\;\text{dBW} = 10\;\text{W} = 40\;\text{dBm}$),
-- $L_{\text{TX, dB}}$ is `losses_db` (TX waveguide, feeder, and connector losses in dB).
+where `P_TX,dBW` is `sspa_output_power_db` in **dBW** (`10 dBW = 10 W = 40 dBm`) and `L_TX,dB` is `losses_db`.
 
 ---
 
@@ -62,100 +81,143 @@ where:
 
 Implemented in `satgonetem/link_budget/propagation.py`.
 
-From the Friis transmission equation for slant range $d$ (m) and wavelength $\lambda = c / f$:
+From the Friis equation for slant range `d` (m) and wavelength `λ = c / f`:
 
-$$\text{FSPL}_{\text{dB}} = 10\log_{10}\!\left[\left(\frac{4\pi d}{\lambda}\right)^2\right] = 20\log_{10}\!\left(\frac{4\pi d f}{c}\right)$$
+$$
+\mathrm{FSPL}_{\mathrm{dB}} = 10\log_{10}\!\left[\left(\frac{4\pi d}{\lambda}\right)^2\right] = 20\log_{10}\!\left(\frac{4\pi d f}{c}\right)
+$$
 
-At $f = 19\;\text{GHz}$ and $d = 1000\;\text{km}$, $\text{FSPL} \approx 178.03\;\text{dB}$.
-
----
-
-## 4. Atmospheric Attenuation (ITU-R Models)
-
-Implemented in `satgonetem/link_budget/propagation.py` via the optional `itur` package (`itur.atmospheric_attenuation_slant_path`).
-
-For a ground station at $(\phi_{\text{GS}}, \lambda_{\text{GS}})$, frequency $f$, elevation angle $\varepsilon$, unavailability percentage $p \in (0, 100]$, and dish diameter $D$, ITU-R computes four physical components and combines them per **ITU-R P.618**:
-
-- **Gaseous absorption** ($A_g$, ITU-R P.676): oxygen and water-vapor molecular absorption.
-- **Cloud & fog attenuation** ($A_c$, ITU-R P.840): liquid water content along the slant path.
-- **Rain attenuation** ($A_r$, ITU-R P.618 / P.837 / P.838): dominant impairment in Ku/Ka bands.
-- **Tropospheric scintillation** ($A_s$, ITU-R P.618): rapid amplitude fluctuations averaged over dish aperture $D$.
-
-$$A_{\text{total}} = A_g + \sqrt{(A_r + A_c)^2 + A_s^2}$$
-
-To keep `update_simulation()` ticks fast, results are cached with `@lru_cache` on quantized inputs `(lat 0.01°, lon 0.01°, freq 0.01 GHz, elev 0.1°, unav 0.0001%, diam 0.01 m)`.
-
-Additional link losses (`pointing_loss_db`) are added directly:
-
-$$L_{\text{other, dB}} = A_{\text{total}} + L_{\text{pointing}}$$
+At `f = 19 GHz` and `d = 1000 km`, `FSPL ≈ 178.03 dB`.
 
 ---
 
-## 5. Receiver Noise Temperature and Figure of Merit ($G/T$)
+## 4. Atmospheric Attenuation and Dynamic Rain-Fade Models
+
+Implemented in `satgonetem/link_budget/propagation.py` behind the `PropagationModel` protocol:
+
+- **`IturPropagationModel` (default):** Wraps `itur.atmospheric_attenuation_slant_path` (ITU-R P.618 / P.676 / P.840) combining gaseous, cloud, rain, and scintillation attenuation:
+
+$$
+A_{\mathrm{total}} = A_g + \sqrt{(A_r + A_c)^2 + A_s^2}
+$$
+
+  Results are cached via `@lru_cache` on quantized `(lat, lon, freq, elev, unav, diam)` inputs.
+- **`DynamicRainFadeModel`:** Deterministic, time-correlated log-normal Ornstein–Uhlenbeck rain-fade generator (ITU-R P.1853 style) scaled by elevation path factor `sin(30°) / sin(ε)`.
+- **`TracePropagationModel`:** Replays user-supplied per-step attenuation values (list or `{step: dB}` mapping) for reproducible weather scenarios.
+
+Additional pointing/polarization losses (`pointing_loss_db`) are added to total attenuation:
+
+$$
+L_{\mathrm{other,dB}} = A_{\mathrm{total}} + L_{\mathrm{pointing}}
+$$
+
+---
+
+## 5. Receiver Noise Temperature and Figure of Merit (G/T)
 
 Implemented in `satgonetem/link_budget/receiver.py` and `service.py`.
 
 ### Receiver Noise Temperature from Noise Figure
 
-$$T_{\text{rx}} = T_0 \left(10^{\text{NF}_{\text{dB}}/10} - 1\right), \qquad T_0 = 290\;\text{K}$$
+$$
+T_{\mathrm{rx}} = T_0 \left(10^{\mathrm{NF}_{\mathrm{dB}}/10} - 1\right), \qquad T_0 = 290\;\mathrm{K}
+$$
 
-### Downlink vs. Uplink System Noise Temperature ($T_{\text{sys}}$)
+### Downlink vs. Uplink System Noise Temperature
 
-Satellite-ground links are thermally asymmetric:
+- **Downlink (Ground Station RX):** The ground dish looks at cold sky (`T_cosmic = 2.7 K`, clear-sky default `rx_tsys_k_downlink = 150 K`). During atmospheric attenuation `A`, the absorbing medium radiates thermal noise at mean radiating temperature `T_m = 275 K`:
 
-- **Downlink (Ground Station RX):** The ground dish looks at the **cold sky** ($T_{\text{cosmic}} \approx 2.7\;\text{K}$). Clear-sky system noise temperature defaults to `rx_tsys_k_downlink = 150 K`. During atmospheric/rain attenuation $A_{\text{atm}}$, the absorbing atmosphere also radiates thermal noise at mean radiating temperature $T_m = 275\;\text{K}$:
-  $$T_{\text{sky}}(A) = T_m\left(1 - 10^{-A/10}\right) + T_{\text{cosmic}} \cdot 10^{-A/10}$$
-  $$T_{\text{sys, eff}} = T_{\text{sys, clear}} + \max\!\left(0,\; T_{\text{sky}}(A) - T_{\text{cosmic}}\right)$$
+$$
+T_{\mathrm{sky}}(A) = T_m\left(1 - 10^{-A/10}\right) + T_{\mathrm{cosmic}} \cdot 10^{-A/10}
+$$
+
+$$
+T_{\mathrm{sys,eff}} = T_{\mathrm{sys,clear}} + \max\!\left(0,\; T_{\mathrm{sky}}(A) - T_{\mathrm{cosmic}}\right)
+$$
+
   *(Enabled by default via `include_sky_noise_downlink=True`.)*
 
-- **Uplink (Satellite RX):** The satellite antenna looks at the **warm Earth** ($\approx 290\;\text{K}$). Combined with onboard LNA/receiver noise, typical satellite $T_{\text{sys}}$ is $500\text{–}700\;\text{K}$ (default `rx_tsys_k_uplink = 550 K`), and rain does not add significant excess sky noise because the Earth background is already near $T_m$.
+- **Uplink (Satellite RX):** The satellite antenna looks at the warm Earth (`~290 K`), giving a typical onboard system noise temperature of `500–700 K` (default `rx_tsys_k_uplink = 550 K`), with no downlink sky-noise addition.
 
-### Receiver Figure of Merit ($G/T$)
+### Receiver Figure of Merit (G/T)
 
-Including receiver feeder/waveguide losses $L_{\text{RX, dB}}$ (`rx_antenna.losses_db`):
+Including receiver feeder/waveguide losses `rx_antenna.losses_db`:
 
-$$\left(\frac{G}{T}\right)_{\text{dB/K}} = G_{\text{RX, dBi}} - L_{\text{RX, dB}} - 10\log_{10}\!\left(T_{\text{sys, eff}}\right)$$
+$$
+\left(\frac{G}{T}\right)_{\mathrm{dB/K}} = G_{\mathrm{RX,dBi}} - L_{\mathrm{RX,dB}} - 10\log_{10}\!\left(T_{\mathrm{sys,eff}}\right)
+$$
 
 ---
 
-## 6. Carrier-to-Noise Ratios ($C/N_0$ and $C/N$)
+## 6. Carrier-to-Noise, Interference (SINR), and Doppler ICI
 
-Implemented in `satgonetem/link_budget/receiver.py`:
+Implemented in `satgonetem/link_budget/receiver.py`, `interference.py`, and `doppler.py`.
 
-$$\left(\frac{C}{N_0}\right)_{\text{dB-Hz}} = \text{EIRP}_{\text{dBW}} + \left(\frac{G}{T}\right)_{\text{dB/K}} - \text{FSPL}_{\text{dB}} - L_{\text{other, dB}} - 10\log_{10}(k_B)$$
+### Thermal Carrier-to-Noise Ratios
 
-For channel noise bandwidth $B$ (Hz):
+$$
+\left(\frac{C}{N_0}\right)_{\mathrm{dB\text{-}Hz}} = \mathrm{EIRP}_{\mathrm{dBW}} + \left(\frac{G}{T}\right)_{\mathrm{dB/K}} - \mathrm{FSPL}_{\mathrm{dB}} - L_{\mathrm{other,dB}} - 10\log_{10}(k_B)
+$$
 
-$$\left(\frac{C}{N}\right)_{\text{dB}} = \left(\frac{C}{N_0}\right)_{\text{dB-Hz}} - 10\log_{10}(B)$$
+$$
+\left(\frac{C}{N}\right)_{\mathrm{dB}} = \left(\frac{C}{N_0}\right)_{\mathrm{dB\text{-}Hz}} - 10\log_{10}(B)
+$$
+
+### Co-Channel / Aggregate Interference (`C/I` to `SINR`)
+
+When `c_over_i_db` is configured (or computed geometrically from visible co-channel satellites via `compute_constellation_ci_db(...)` using the **ITU-R S.465-6** off-axis antenna pattern `32 - 25 log10(θ)` floored at `-10 dBi`), thermal `C/N` and interference `C/I` combine in linear power:
+
+$$
+\left(\frac{C}{N + I}\right)^{-1} = \left(\frac{C}{N}\right)^{-1} + \left(\frac{C}{I}\right)^{-1}
+$$
+
+### Doppler Shift and OFDM Residual ICI Penalty
+
+One-way Doppler shift from radial velocity `v_r` (m/s) is computed by `calculate_doppler_shift_hz`:
+
+$$
+f_D = -\frac{v_r}{c} \cdot f_c
+$$
+
+When `residual_doppler_hz > 0`, residual uncompensated frequency offset `Δf` relative to OFDM subcarrier spacing `Δf_sc` (`subcarrier_spacing_hz`, default `30 kHz`) degrades effective SINR via Inter-Carrier Interference (ICI):
+
+$$
+\Delta_{\mathrm{ICI,dB}} = 10\log_{10}\!\left(1 + \frac{\pi^2}{3}\left(\frac{\Delta f}{\Delta f_{\mathrm{sc}}}\right)^2 \cdot \mathrm{SINR}_{\mathrm{linear}}\right)
+$$
 
 ---
 
 ## 7. Capacity Mapping
 
-From $C/N_0$ and $B$, the configured `CapacityStrategy` computes bitrate $C$ (bps), which `LinkBudgetService` converts to integer kbps (`max(1, int(C / 1000))` for closable links, `0` when unclosable):
+From the effective `C/(N0 + I0)` and bandwidth `B`, the configured `CapacityStrategy` computes bitrate `C` (bps), converted to integer kbps (`max(1, int(C / 1000))` for closable links, `0` when unclosable):
 
 - **5G NR / NTN MCS (default):**
-  $$\text{SNR}_{\text{eff}} = \frac{C}{N} - M_{\text{impl}}, \qquad C = B (1 - \text{OH}) \cdot \eta_{\text{MCS}}(\text{SNR}_{\text{eff}})$$
+
+$$
+\mathrm{SNR}_{\mathrm{eff}} = \frac{C}{N + I} - \Delta_{\mathrm{ICI}} - M_{\mathrm{impl}}
+$$
+
+$$
+C = B (1 - \mathrm{OH}) \cdot \eta_{\mathrm{MCS}}\!\left(\mathrm{SNR}_{\mathrm{eff}}\right)
+$$
+
 - **DVB-S2 / DVB-S2X MODCOD:**
-  $$R_s = \frac{B}{1 + \alpha}, \qquad \text{metric} = \frac{C}{N_0} - 10\log_{10}(R_s) - M_{\text{impl}}, \qquad C = R_s \cdot \eta_{\text{MODCOD}}(\text{metric})$$
+
+$$
+R_s = \frac{B}{1 + \alpha}, \qquad C = R_s \cdot \eta_{\mathrm{MODCOD}}\!\left(\frac{C}{N_0 + I_0} - 10\log_{10}(R_s) - M_{\mathrm{impl}}\right)
+$$
+
 - **Shannon theoretical bound:**
-  $$C = B \log_2\!\left(1 + 10^{(C/N)/10}\right)$$
+
+$$
+C = B \log_2\!\left(1 + 10^{(C/(N+I))/10}\right)
+$$
 
 ---
 
 ## 8. Unclosable Links in Emulation
 
-When a direction is physically unclosable (elevation $\le 0^\circ$, infinite atmospheric attenuation, or SNR below the lowest MCS/MODCOD threshold):
+When a direction is physically unclosable (elevation below `min_elevation_deg`, infinite atmospheric attenuation, or SINR below the lowest MCS/MODCOD threshold):
 1. `LinkBudgetService` returns `0` and sets `last_link_unclosable = True`.
 2. `Link` sets that direction's capacity (`peer1_capacity` or `peer2_capacity`) to `0 kbps` instead of falling back to `default_capacity_kbps`.
-3. The GoNetEm launcher sets `loss = 100.0%` on that direction's `QoSConfig` so packets are dropped rather than forwarded unshaped.
-
----
-
-## 9. Modeling Assumptions and Limitations
-
-- **Single-link thermal budget:** Co-channel, adjacent-channel, inter-beam, and intermodulation interference ($C/I$) are not modeled; you can approximate an aggregate interference allowance via `implementation_margin_db`.
-- **Spherical Earth geometry:** Elevation angles use $R_E = 6378.137\;\text{km}$ rather than the WGS-84 ellipsoid (~0.1–0.3° difference at LEO).
-- **Static statistical rain fade:** ITU-R P.618 provides long-term statistical attenuation at a chosen unavailability percentage $p$, not time-correlated dynamic weather events.
-- **No Doppler / phase-noise degradation:** Doppler shift compensation is assumed ideal.
-- **ITU-R validity bounds:** ITU-R P.618/P.676 slant-path models are formally recommended for $5^\circ \le \varepsilon \le 90^\circ$, $0.001\% \le p \le 50\%$, and $f \le 55\;\text{GHz}$.
+3. The GoNetEm launcher sets `loss = 100.0%` on that direction's `QoSConfig` so packets are dropped cleanly rather than forwarded unshaped.

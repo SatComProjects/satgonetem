@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from satgonetem.link_budget.antenna import Antenna
 from satgonetem.link_budget.nr_mcs import NrMcs
+from satgonetem.link_budget.propagation import PropagationModel
 from satgonetem.link_budget.strategies import (
     CapacityStrategy,
     ModCodCapacityStrategy,
@@ -116,6 +117,11 @@ class LinkBudgetConfig:
     implementation_margin_db: float = 0.0
     include_sky_noise_downlink: bool = True
     use_linear_es_n0: bool = False
+    min_elevation_deg: float = 5.0
+    c_over_i_db: float | None = None
+    residual_doppler_hz: float = 0.0
+    subcarrier_spacing_hz: float = 30_000.0
+    propagation_model: PropagationModel | None = None
     downlink_strategy: CapacityStrategy | None = None
     uplink_strategy: CapacityStrategy | None = None
 
@@ -165,6 +171,26 @@ class LinkBudgetConfig:
         _require_non_negative_finite(
             "implementation_margin_db", self.implementation_margin_db
         )
+        if (
+            isinstance(self.min_elevation_deg, bool)
+            or not isinstance(self.min_elevation_deg, (int, float))
+            or not math.isfinite(float(self.min_elevation_deg))
+            or not (0.0 <= float(self.min_elevation_deg) < 90.0)
+        ):
+            raise ValueError(
+                "min_elevation_deg must be finite and in [0, 90), "
+                f"got {self.min_elevation_deg!r}"
+            )
+        if self.c_over_i_db is not None and (
+            isinstance(self.c_over_i_db, bool)
+            or not isinstance(self.c_over_i_db, (int, float))
+            or not math.isfinite(float(self.c_over_i_db))
+        ):
+            raise ValueError(
+                f"c_over_i_db must be finite or None, got {self.c_over_i_db!r}"
+            )
+        _require_non_negative_finite("residual_doppler_hz", self.residual_doppler_hz)
+        _require_positive_finite("subcarrier_spacing_hz", self.subcarrier_spacing_hz)
 
     def _build_strategy_for(
         self,

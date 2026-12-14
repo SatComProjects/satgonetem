@@ -45,6 +45,38 @@ def calculate_carrier_to_noise_ratio(
     return c_over_n0_dbhz - bandwidth_dbhz
 
 
+def combine_cn_and_ci(
+    cn_db: float,
+    ci_db: float | None,
+) -> float:
+    """Combine thermal ``C/N`` (dB) with interference ``C/I`` (dB) into ``C/(N+I)`` (dB).
+
+    Uses ``(C/(N+I))^-1 = (C/N)^-1 + (C/I)^-1``.  When *ci_db* is ``None``,
+    returns *cn_db* unchanged.
+    """
+    if ci_db is None:
+        return cn_db
+    if not math.isfinite(cn_db) or not math.isfinite(ci_db):
+        raise ValueError(
+            f"cn_db and ci_db must be finite, got cn_db={cn_db!r}, ci_db={ci_db!r}"
+        )
+    inv_total = db_to_linear(-cn_db) + db_to_linear(-ci_db)
+    return -linear_to_db(inv_total)
+
+
+def combine_cn0_and_ci(
+    cn0_dbhz: float,
+    bandwidth_hz: float,
+    ci_db: float | None,
+) -> float:
+    """Return effective ``C/(N0 + I0)`` in dB-Hz incorporating *ci_db*."""
+    if ci_db is None:
+        return cn0_dbhz
+    cn_db = calculate_carrier_to_noise_ratio(cn0_dbhz, bandwidth_hz)
+    sinr_db = combine_cn_and_ci(cn_db, ci_db)
+    return sinr_db + linear_to_db(bandwidth_hz)
+
+
 def noise_temperature(
     noise_figure_db: float,
     reference_temperature: float = 290.0,
