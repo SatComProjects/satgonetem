@@ -15,12 +15,16 @@ from numbers import Real
 
 from satgonetem.link_budget.antenna import Antenna
 from satgonetem.link_budget.conversions import linear_to_db
+from satgonetem.link_budget.doppler import calculate_ofdm_ici_penalty_db
 from satgonetem.link_budget.propagation import (
+    PropagationModel,
     calculate_atmospheric_attenuation_dB,
     calculate_free_space_loss_db,
 )
 from satgonetem.link_budget.receiver import (
     calculate_carrier_to_noise_power_spectral_density_ratio,
+    calculate_carrier_to_noise_ratio,
+    combine_cn0_and_ci,
     effective_system_noise_temperature,
 )
 from satgonetem.link_budget.strategies import CapacityStrategy, ShannonCapacityStrategy
@@ -77,6 +81,24 @@ class LinkBudgetInputs:
 
     include_sky_noise: bool = False
     """When True (downlink), add rain/atmospheric sky noise to *rx_tsys_k*."""
+
+    min_elevation_deg: float = 0.0
+    """Minimum elevation mask in degrees; links below this angle are unclosable."""
+
+    c_over_i_db: float | None = None
+    """Optional aggregate carrier-to-interference ratio ``C/I`` in dB."""
+
+    residual_doppler_hz: float = 0.0
+    """Residual uncompensated Doppler / frequency offset in Hz (0 disables ICI)."""
+
+    subcarrier_spacing_hz: float = 30_000.0
+    """OFDM subcarrier spacing in Hz used for residual Doppler ICI calculation."""
+
+    propagation_model: PropagationModel | None = None
+    """Optional pluggable propagation model (defaults to ITU-R P.618)."""
+
+    time_step: int = 0
+    """Simulation time step passed to dynamic propagation models."""
 
 
 class LinkBudgetService:
@@ -152,24 +174,41 @@ class LinkBudgetService:
             return 0
 
         # --- Atmospheric attenuation ---
-        if not math.isfinite(inputs.elevation_angle) or inputs.elevation_angle <= 0.0:
-            if math.isfinite(inputs.elevation_angle):
-                self.last_link_unclosable = True
+        if not math.isfinite(inputs.elevation_angle):
+            return 0
+        if (
+            inputs.elevation_angle <= 0.0
+            or inputs.elevation_angle < inputs.min_elevation_deg
+        ):
+            self.last_link_unclosable = True
             return 0
         try:
-            attenuations = calculate_atmospheric_attenuation_dB(
-                lat_GS=inputs.gs_lat,
-                lon_GS=inputs.gs_lon,
-                frequency_ghz=inputs.frequency_ghz,
-                elevation_angle=inputs.elevation_angle,
-                unavailability=inputs.unavailability_percent,
-                antenna_diameter=inputs.gs_diameter,
-            )
-            atm_loss_db = (
-                attenuations[0]
-                if isinstance(attenuations, (list, tuple))
-                else float(attenuations)
-            )
+            if inputs.propagation_model is not None:
+                atm_loss_db = float(
+                    inputs.propagation_model.compute_attenuation_db(
+                        lat_gs=inputs.gs_lat,
+                        lon_gs=inputs.gs_lon,
+                        frequency_ghz=inputs.frequency_ghz,
+                        elevation_angle=inputs.elevation_angle,
+                        unavailability=inputs.unavailability_percent,
+                        antenna_diameter=inputs.gs_diameter,
+                        time_step=inputs.time_step,
+                    )
+                )
+            else:
+                attenuations = calculate_atmospheric_attenuation_dB(
+                    lat_GS=inputs.gs_lat,
+                    lon_GS=inputs.gs_lon,
+                    frequency_ghz=inputs.frequency_ghz,
+                    elevation_angle=inputs.elevation_angle,
+                    unavailability=inputs.unavailability_percent,
+                    antenna_diameter=inputs.gs_diameter,
+                )
+                atm_loss_db = (
+                    attenuations[0]
+                    if isinstance(attenuations, (list, tuple))
+                    else float(attenuations)
+                )
         except Exception as exc:
             logger.warning(
                 "Atmospheric attenuation failed (itur may be missing): %s", exc
@@ -205,7 +244,7 @@ class LinkBudgetService:
             logger.debug("Other losses not finite: %r", other_losses_db)
             return 0
 
-        # --- C/N₀ ---
+        # --- C/N₀ (with optional C/I interference and Doppler ICI penalty) ---
         try:
             cn0_dbhz = calculate_carrier_to_noise_power_spectral_density_ratio(
                 eirp_db=tx_eirp_db,
@@ -213,6 +252,19 @@ class LinkBudgetService:
                 free_space_loss_db=fsl_db,
                 other_losses_db=other_losses_db,
             )
+            cn0_dbhz = combine_cn0_and_ci(
+                cn0_dbhz, inputs.bandwidth_hz, inputs.c_over_i_db
+            )
+            if inputs.residual_doppler_hz != 0.0:
+                pre_ici_snr = calculate_carrier_to_noise_ratio(
+                    cn0_dbhz, inputs.bandwidth_hz
+                )
+                ici_penalty_db = calculate_ofdm_ici_penalty_db(
+                    residual_freq_offset_hz=inputs.residual_doppler_hz,
+                    subcarrier_spacing_hz=inputs.subcarrier_spacing_hz,
+                    snr_db=pre_ici_snr,
+                )
+                cn0_dbhz -= ici_penalty_db
         except (ValueError, TypeError, ArithmeticError) as exc:
             logger.debug("C/N0 computation failed: %s", exc)
             return 0

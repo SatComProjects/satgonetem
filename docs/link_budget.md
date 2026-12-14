@@ -112,6 +112,11 @@ cfg = LinkBudgetConfig(
 | `implementation_margin_db` | `float` | `0.0` | Implementation margin in dB subtracted before MCS/MODCOD selection |
 | `include_sky_noise_downlink` | `bool` | `True` | Add atmospheric/rain sky noise to downlink `rx_tsys_k_downlink` |
 | `use_linear_es_n0` | `bool` | `False` | Use linear AWGN `Es/N0` thresholds when `modcod_scheme="dvb-s2x"` |
+| `min_elevation_deg` | `float` | `5.0` | Minimum elevation mask in degrees (`[0, 90)`); links below are unclosable |
+| `c_over_i_db` | `float or None` | `None` | Optional aggregate `C/I` interference ratio in dB |
+| `residual_doppler_hz` | `float` | `0.0` | Residual uncompensated Doppler offset in Hz for OFDM ICI penalty |
+| `subcarrier_spacing_hz` | `float` | `30000.0` | OFDM subcarrier spacing in Hz used for Doppler ICI calculation |
+| `propagation_model` | `PropagationModel or None` | `None` | Optional pluggable propagation model (`IturPropagationModel`, `DynamicRainFadeModel`, `TracePropagationModel`) |
 | `downlink_strategy` | `CapacityStrategy or None` | `None` | Optional override for downlink capacity strategy |
 | `uplink_strategy` | `CapacityStrategy or None` | `None` | Optional override for uplink capacity strategy |
 

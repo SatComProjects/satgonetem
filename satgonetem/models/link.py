@@ -242,6 +242,7 @@ class Link:
         )
 
         cfg = self.link_budget_config
+        time_step = int(getattr(self, "time_step", 0))
         if cfg is not None:
             bw_dl = float(cfg.bandwidth_hz_downlink)
             bw_ul = float(cfg.bandwidth_hz_uplink)
@@ -252,6 +253,11 @@ class Link:
             unav = float(cfg.unavailability_percent)
             pointing_loss_db = float(cfg.pointing_loss_db)
             include_sky_noise_dl = bool(cfg.include_sky_noise_downlink)
+            min_elevation_deg = float(cfg.min_elevation_deg)
+            c_over_i_db = cfg.c_over_i_db
+            residual_doppler_hz = float(cfg.residual_doppler_hz)
+            subcarrier_spacing_hz = float(cfg.subcarrier_spacing_hz)
+            propagation_model = cfg.propagation_model
             dl_strategy = (
                 self.downlink_capacity_strategy
                 if self._explicit_downlink_strategy
@@ -272,6 +278,11 @@ class Link:
             unav = float(getattr(self, "unavailability_percent", 0.1))
             pointing_loss_db = 0.0
             include_sky_noise_dl = True
+            min_elevation_deg = 5.0
+            c_over_i_db = None
+            residual_doppler_hz = 0.0
+            subcarrier_spacing_hz = 30_000.0
+            propagation_model = None
             dl_strategy = self.downlink_capacity_strategy
             ul_strategy = self.uplink_capacity_strategy
 
@@ -290,6 +301,12 @@ class Link:
             unavailability_percent=unav,
             pointing_loss_db=pointing_loss_db,
             include_sky_noise=include_sky_noise_dl,
+            min_elevation_deg=min_elevation_deg,
+            c_over_i_db=c_over_i_db,
+            residual_doppler_hz=residual_doppler_hz,
+            subcarrier_spacing_hz=subcarrier_spacing_hz,
+            propagation_model=propagation_model,
+            time_step=time_step,
         )
         dl_service = LinkBudgetService(capacity_strategy=dl_strategy)
         dl_capacity = dl_service.compute_one_way(dl_inputs)
@@ -326,6 +343,12 @@ class Link:
             unavailability_percent=unav,
             pointing_loss_db=pointing_loss_db,
             include_sky_noise=False,
+            min_elevation_deg=min_elevation_deg,
+            c_over_i_db=c_over_i_db,
+            residual_doppler_hz=residual_doppler_hz,
+            subcarrier_spacing_hz=subcarrier_spacing_hz,
+            propagation_model=propagation_model,
+            time_step=time_step,
         )
         ul_service = LinkBudgetService(capacity_strategy=ul_strategy)
         ul_capacity = ul_service.compute_one_way(ul_inputs)

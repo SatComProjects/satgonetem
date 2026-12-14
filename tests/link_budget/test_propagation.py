@@ -129,3 +129,56 @@ class TestCalculateAtmosphericAttenuationDb:
 
         assert first == second
         assert spy.call_count == 1
+
+
+class TestPluggablePropagationModels:
+    def test_dynamic_rain_fade_is_deterministic_and_elevation_sensitive(self):
+        from satgonetem.link_budget.propagation import DynamicRainFadeModel
+
+        m1 = DynamicRainFadeModel(seed=7)
+        m2 = DynamicRainFadeModel(seed=7)
+        a_high_1 = m1.compute_attenuation_db(
+            lat_gs=43.6,
+            lon_gs=1.44,
+            frequency_ghz=19.0,
+            elevation_angle=60.0,
+            unavailability=0.1,
+            antenna_diameter=1.2,
+            time_step=5,
+        )
+        a_high_2 = m2.compute_attenuation_db(
+            lat_gs=43.6,
+            lon_gs=1.44,
+            frequency_ghz=19.0,
+            elevation_angle=60.0,
+            unavailability=0.1,
+            antenna_diameter=1.2,
+            time_step=5,
+        )
+        a_low = m1.compute_attenuation_db(
+            lat_gs=43.6,
+            lon_gs=1.44,
+            frequency_ghz=19.0,
+            elevation_angle=15.0,
+            unavailability=0.1,
+            antenna_diameter=1.2,
+            time_step=5,
+        )
+        assert a_high_1 == pytest.approx(a_high_2)
+        assert a_low > a_high_1 > 0.0
+
+    def test_trace_propagation_model_tracks_time_step(self):
+        from satgonetem.link_budget.propagation import TracePropagationModel
+
+        model = TracePropagationModel([0.5, 2.5, 8.0])
+        kwargs = dict(
+            lat_gs=43.6,
+            lon_gs=1.44,
+            frequency_ghz=19.0,
+            elevation_angle=45.0,
+            unavailability=0.1,
+            antenna_diameter=1.2,
+        )
+        assert model.compute_attenuation_db(**kwargs, time_step=0) == 0.5
+        assert model.compute_attenuation_db(**kwargs, time_step=1) == 2.5
+        assert model.compute_attenuation_db(**kwargs, time_step=99) == 8.0
