@@ -8,8 +8,7 @@ from satgonetem.link_budget.geometry import get_elevation_angle
 from satgonetem.link_budget.service import LinkBudgetInputs, LinkBudgetService
 from satgonetem.link_budget.strategies import (
     CapacityStrategy,
-    ModCodCapacityStrategy,
-    ShannonCapacityStrategy,
+    NrMcsCapacityStrategy,
 )
 from satgonetem.models.interface import Interface
 from satgonetem.models.node import Node
@@ -18,9 +17,9 @@ from satgonetem.utils.utils import distance_3d_km
 # Use a module logger to control verbosity more easily
 logger = logging.getLogger(__name__)
 
-# Default frequencies for satellite-ground links (GHz)
+# Default Ka-band frequencies for satellite-ground links (GHz)
 DEFAULT_DOWNLINK_FREQ_GHZ = 19.0
-DEFAULT_UPLINK_FREQ_GHZ = 14.25
+DEFAULT_UPLINK_FREQ_GHZ = 29.0
 
 
 def validate_loss(loss: float) -> float:
@@ -93,11 +92,15 @@ class Link:
         self.direction: str = direction
         self.use_budget: bool = use_budget
         self.link_budget_config: LinkBudgetConfig | None = link_budget_config
+        self._explicit_downlink_strategy: bool = downlink_capacity_strategy is not None
+        self._explicit_uplink_strategy: bool = uplink_capacity_strategy is not None
         self.downlink_capacity_strategy: CapacityStrategy = (
-            downlink_capacity_strategy or ModCodCapacityStrategy()
+            downlink_capacity_strategy
+            or NrMcsCapacityStrategy(table="64qam", overhead=0.14)
         )
         self.uplink_capacity_strategy: CapacityStrategy = (
-            uplink_capacity_strategy or ShannonCapacityStrategy()
+            uplink_capacity_strategy
+            or NrMcsCapacityStrategy(table="64qam_dfts", overhead=0.08)
         )
 
         self.default_capacity_kbps = default_capacity_kbps
@@ -228,29 +231,51 @@ class Link:
             self.peer1_capacity = self.default_capacity_kbps
             self.peer2_capacity = self.default_capacity_kbps
             return
-        gs_diam = gs.antenna.diameter if gs.antenna else 2.0
+        raw_diam = getattr(gs.antenna, "diameter", None)
+        gs_diam = (
+            float(raw_diam)
+            if isinstance(raw_diam, (int, float))
+            and not isinstance(raw_diam, bool)
+            and math.isfinite(float(raw_diam))
+            and float(raw_diam) > 0.0
+            else 1.0
+        )
 
-        if self.link_budget_config is not None:
-            bw_dl = float(self.link_budget_config.bandwidth_hz_downlink)
-            bw_ul = float(self.link_budget_config.bandwidth_hz_uplink)
+        cfg = self.link_budget_config
+        if cfg is not None:
+            bw_dl = float(cfg.bandwidth_hz_downlink)
+            bw_ul = float(cfg.bandwidth_hz_uplink)
+            dl_freq = cfg.downlink_freq_ghz
+            ul_freq = cfg.uplink_freq_ghz
+            rx_tsys_dl = float(cfg.rx_tsys_k_downlink)
+            rx_tsys_ul = float(cfg.rx_tsys_k_uplink)
+            unav = float(cfg.unavailability_percent)
+            pointing_loss_db = float(cfg.pointing_loss_db)
+            include_sky_noise_dl = bool(cfg.include_sky_noise_downlink)
+            dl_strategy = (
+                self.downlink_capacity_strategy
+                if self._explicit_downlink_strategy
+                else cfg.build_downlink_strategy()
+            )
+            ul_strategy = (
+                self.uplink_capacity_strategy
+                if self._explicit_uplink_strategy
+                else cfg.build_uplink_strategy()
+            )
         else:
             bw_dl = 500e6
             bw_ul = 500e6
-        rx_tsys = float(getattr(self, "rx_tsys_k", 100.0))
-        unav = float(getattr(self, "unavailability_percent", 0.1))
+            dl_freq = DEFAULT_DOWNLINK_FREQ_GHZ
+            ul_freq = DEFAULT_UPLINK_FREQ_GHZ
+            rx_tsys_dl = float(getattr(self, "rx_tsys_k", 150.0))
+            rx_tsys_ul = float(getattr(self, "rx_tsys_k", 550.0))
+            unav = float(getattr(self, "unavailability_percent", 0.1))
+            pointing_loss_db = 0.0
+            include_sky_noise_dl = True
+            dl_strategy = self.downlink_capacity_strategy
+            ul_strategy = self.uplink_capacity_strategy
 
-        dl_freq = (
-            self.link_budget_config.downlink_freq_ghz
-            if self.link_budget_config
-            else DEFAULT_DOWNLINK_FREQ_GHZ
-        )
-        ul_freq = (
-            self.link_budget_config.uplink_freq_ghz
-            if self.link_budget_config
-            else DEFAULT_UPLINK_FREQ_GHZ
-        )
-
-        # Downlink (SAT → GS) – MODCOD-based
+        # Downlink (SAT -> GS)
         dl_inputs = LinkBudgetInputs(
             tx_antenna=sat.antenna,
             rx_antenna=gs.antenna,
@@ -261,12 +286,12 @@ class Link:
             gs_lon=gs_lon,
             gs_diameter=gs_diam,
             bandwidth_hz=bw_dl,
-            rx_tsys_k=rx_tsys,
+            rx_tsys_k=rx_tsys_dl,
             unavailability_percent=unav,
+            pointing_loss_db=pointing_loss_db,
+            include_sky_noise=include_sky_noise_dl,
         )
-        dl_service = LinkBudgetService(
-            capacity_strategy=self.downlink_capacity_strategy
-        )
+        dl_service = LinkBudgetService(capacity_strategy=dl_strategy)
         dl_capacity = dl_service.compute_one_way(dl_inputs)
         if dl_capacity > 0:
             resolved_dl = dl_capacity
@@ -286,7 +311,7 @@ class Link:
             )
             resolved_dl = self.default_capacity_kbps
 
-        # Uplink (GS → SAT) – Shannon upper bound
+        # Uplink (GS -> SAT)
         ul_inputs = LinkBudgetInputs(
             tx_antenna=gs.antenna,
             rx_antenna=sat.antenna,
@@ -297,10 +322,12 @@ class Link:
             gs_lon=gs_lon,
             gs_diameter=gs_diam,
             bandwidth_hz=bw_ul,
-            rx_tsys_k=rx_tsys,
+            rx_tsys_k=rx_tsys_ul,
             unavailability_percent=unav,
+            pointing_loss_db=pointing_loss_db,
+            include_sky_noise=False,
         )
-        ul_service = LinkBudgetService(capacity_strategy=self.uplink_capacity_strategy)
+        ul_service = LinkBudgetService(capacity_strategy=ul_strategy)
         ul_capacity = ul_service.compute_one_way(ul_inputs)
         if ul_capacity > 0:
             resolved_ul = ul_capacity

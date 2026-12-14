@@ -1,5 +1,7 @@
 """Receiver-side link budget calculations."""
 
+import math
+
 from satgonetem.link_budget.constants import BOLTZMANN_CONSTANT
 from satgonetem.link_budget.conversions import db_to_linear, linear_to_db
 
@@ -58,3 +60,79 @@ def noise_temperature(
     """
     noise_factor = db_to_linear(noise_figure_db)
     return reference_temperature * (noise_factor - 1.0)
+
+
+def sky_noise_temperature(
+    atmospheric_attenuation_db: float,
+    medium_temperature_k: float = 275.0,
+    cosmic_temperature_k: float = 2.7,
+) -> float:
+    """Calculate downlink sky noise temperature caused by atmospheric attenuation.
+
+    Uses the standard ITU-R radiative transfer relation:
+    ``T_sky = T_m * (1 - 10^(-A/10)) + T_cosmic * 10^(-A/10)``.
+
+    Args:
+        atmospheric_attenuation_db: Total atmospheric attenuation in dB (>= 0).
+        medium_temperature_k: Mean radiating temperature of the atmosphere in K.
+        cosmic_temperature_k: Cosmic background noise temperature in K.
+
+    Returns:
+        Sky noise temperature in Kelvin.
+
+    Raises:
+        ValueError: If inputs are non-finite or outside physical bounds.
+    """
+    if (
+        not math.isfinite(atmospheric_attenuation_db)
+        or atmospheric_attenuation_db < 0.0
+    ):
+        raise ValueError(
+            "atmospheric_attenuation_db must be finite and non-negative, "
+            f"got {atmospheric_attenuation_db!r}"
+        )
+    if not math.isfinite(medium_temperature_k) or medium_temperature_k <= 0.0:
+        raise ValueError(
+            "medium_temperature_k must be finite and positive, "
+            f"got {medium_temperature_k!r}"
+        )
+    if not math.isfinite(cosmic_temperature_k) or cosmic_temperature_k < 0.0:
+        raise ValueError(
+            "cosmic_temperature_k must be finite and non-negative, "
+            f"got {cosmic_temperature_k!r}"
+        )
+
+    transmittance = 10.0 ** (-atmospheric_attenuation_db / 10.0)
+    return (
+        medium_temperature_k * (1.0 - transmittance)
+        + cosmic_temperature_k * transmittance
+    )
+
+
+def effective_system_noise_temperature(
+    rx_tsys_k: float,
+    atmospheric_attenuation_db: float = 0.0,
+    include_sky_noise: bool = False,
+    medium_temperature_k: float = 275.0,
+    cosmic_temperature_k: float = 2.7,
+) -> float:
+    """Return effective receiver system noise temperature in Kelvin.
+
+    When *include_sky_noise* is ``True`` (downlink, where the ground-station
+    antenna looks at the sky), adds the excess thermal noise radiated by the
+    attenuating atmosphere/rain to the clear-sky *rx_tsys_k*.  When ``False``
+    (uplink, where the satellite looks at the warm Earth), returns *rx_tsys_k*
+    unchanged.
+    """
+    if not math.isfinite(rx_tsys_k) or rx_tsys_k <= 0.0:
+        raise ValueError(f"rx_tsys_k must be finite and positive, got {rx_tsys_k!r}")
+    if not include_sky_noise or atmospheric_attenuation_db == 0.0:
+        return rx_tsys_k
+
+    t_sky = sky_noise_temperature(
+        atmospheric_attenuation_db=atmospheric_attenuation_db,
+        medium_temperature_k=medium_temperature_k,
+        cosmic_temperature_k=cosmic_temperature_k,
+    )
+    delta_t_sky = max(0.0, t_sky - cosmic_temperature_k)
+    return rx_tsys_k + delta_t_sky

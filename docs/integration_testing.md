@@ -12,6 +12,7 @@ The contract for this tier is [Spec 0012](specs/0012-live-integration-tier.md).
 |---|---|---|
 | `test_live_smoke.py` | `integration` | GoNetEm version and images, three-node start, containers/PIDs, planned IPv4 addresses, static routes, GSL+ISL pings |
 | `test_live_qos.py` | `integration` | Live `tc` TBF+netem state, `set_link_impairment`, `set_link_state` on both endpoints |
+| `test_live_link_budget.py` | `integration` | Live container TBF rates for 5G NR link budget initially, after reconfiguration, and across `update_simulation()` |
 | `test_live_scale.py` | `integration`, `slow` | 3x3 Walker constellation with all 20 directed ground-station pings |
 | `test_live_root_netns.py` | `integration`, `root` | Production `LinuxNetworkNamespace.create_veth` between two Alpine containers |
 

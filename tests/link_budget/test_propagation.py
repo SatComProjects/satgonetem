@@ -48,6 +48,28 @@ class TestCalculateAtmosphericAttenuationDb:
                 antenna_diameter=2.0,
             )
 
+    def test_input_validation_zero_elevation_rejected(self):
+        with pytest.raises(ValueError, match="Elevation angle"):
+            calculate_atmospheric_attenuation_dB(
+                lat_GS=0.0,
+                lon_GS=0.0,
+                frequency_ghz=14.0,
+                elevation_angle=0.0,
+                unavailability=0.1,
+                antenna_diameter=2.0,
+            )
+
+    def test_input_validation_zero_unavailability_rejected(self):
+        with pytest.raises(ValueError, match="Unavailability"):
+            calculate_atmospheric_attenuation_dB(
+                lat_GS=0.0,
+                lon_GS=0.0,
+                frequency_ghz=14.0,
+                elevation_angle=30.0,
+                unavailability=0.0,
+                antenna_diameter=2.0,
+            )
+
     def test_input_validation_frequency(self):
         with pytest.raises(ValueError, match="Frequency"):
             calculate_atmospheric_attenuation_dB(
@@ -74,3 +96,36 @@ class TestCalculateAtmosphericAttenuationDb:
         total, gaseous, cloud, rain, scintillation = result
         assert total >= 0.0
         assert isinstance(total, float)
+
+    def test_quantized_cache_avoids_redundant_itur_calls(self):
+        pytest.importorskip("itur")
+        from unittest.mock import patch
+
+        from satgonetem.link_budget.propagation import (
+            clear_atmospheric_attenuation_cache,
+        )
+
+        clear_atmospheric_attenuation_cache()
+        with patch(
+            "itur.atmospheric_attenuation_slant_path",
+            wraps=__import__("itur").atmospheric_attenuation_slant_path,
+        ) as spy:
+            first = calculate_atmospheric_attenuation_dB(
+                lat_GS=43.601,
+                lon_GS=1.441,
+                frequency_ghz=19.0,
+                elevation_angle=30.01,
+                unavailability=0.1,
+                antenna_diameter=1.2,
+            )
+            second = calculate_atmospheric_attenuation_dB(
+                lat_GS=43.602,
+                lon_GS=1.442,
+                frequency_ghz=19.0,
+                elevation_angle=30.02,
+                unavailability=0.1,
+                antenna_diameter=1.2,
+            )
+
+        assert first == second
+        assert spy.call_count == 1

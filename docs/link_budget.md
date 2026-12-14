@@ -27,8 +27,9 @@ TopologyManager
                                     +-- Atmospheric attenuation (itur)
                                     +-- CapacityStrategy
                                             |
-                                            +-- ModCodCapacityStrategy  (downlink)
-                                            +-- ShannonCapacityStrategy (uplink)
+                                            +-- NrMcsCapacityStrategy   (5G NR default, DL & UL)
+                                            +-- ModCodCapacityStrategy  (DVB-S2/S2X optional)
+                                            +-- ShannonCapacityStrategy (theoretical upper bound)
 ```
 
 The calculation follows the classic chain: **EIRP → FSL + Atmospheric → C/N₀ → Strategy → Capacity**.
@@ -72,10 +73,21 @@ Only `GroundStationLink` objects are affected. ISLs always keep their static `is
 from satgonetem.link_budget.config import LinkBudgetConfig
 
 cfg = LinkBudgetConfig(
-    downlink_freq_ghz=19.0,      # satellite → ground
-    uplink_freq_ghz=14.25,       # ground → satellite
-    bandwidth_hz_downlink=500e6, # downlink bandwidth in Hz
-    bandwidth_hz_uplink=500e6,   # uplink bandwidth in Hz
+    downlink_freq_ghz=19.0,          # Ka-band satellite -> ground (GHz)
+    uplink_freq_ghz=29.0,            # Ka-band ground -> satellite (GHz)
+    bandwidth_hz_downlink=500e6,     # downlink bandwidth in Hz
+    bandwidth_hz_uplink=500e6,       # uplink bandwidth in Hz
+    rx_tsys_k_downlink=150.0,        # ground-station clear-sky T_sys (K)
+    rx_tsys_k_uplink=550.0,          # satellite warm-Earth T_sys (K)
+    unavailability_percent=0.1,      # ITU-R atmospheric unavailability (%)
+    modcod_scheme="5g-nr",           # "5g-nr" (default), "dvb-s2x", or "shannon"
+    nr_mcs_table_downlink="64qam",   # "64qam", "256qam", or "64qam_dfts"
+    nr_mcs_table_uplink="64qam_dfts",# "64qam_dfts", "64qam", or "256qam"
+    nr_overhead_downlink=0.14,       # 3GPP TS 38.306 DL overhead
+    nr_overhead_uplink=0.08,         # 3GPP TS 38.306 UL overhead
+    pointing_loss_db=0.0,            # extra pointing/polarization loss (dB)
+    implementation_margin_db=0.0,    # modem implementation margin (dB)
+    include_sky_noise_downlink=True, # add rain/atmospheric sky noise on DL
 )
 ```
 
@@ -83,10 +95,25 @@ cfg = LinkBudgetConfig(
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `downlink_freq_ghz` | `float` | `19.0` | Downlink carrier frequency in GHz |
-| `uplink_freq_ghz` | `float` | `14.25` | Uplink carrier frequency in GHz |
+| `downlink_freq_ghz` | `float` | `19.0` | Downlink carrier frequency in GHz (Ka-band default) |
+| `uplink_freq_ghz` | `float` | `29.0` | Uplink carrier frequency in GHz (Ka-band default) |
 | `bandwidth_hz_downlink` | `float` | `500e6` | Downlink signal bandwidth in Hz |
 | `bandwidth_hz_uplink` | `float` | `500e6` | Uplink signal bandwidth in Hz |
+| `rx_tsys_k_downlink` | `float` | `150.0` | Ground-station clear-sky noise temperature in K |
+| `rx_tsys_k_uplink` | `float` | `550.0` | Satellite receiver noise temperature in K |
+| `unavailability_percent` | `float` | `0.1` | Atmospheric unavailability in `(0, 100]` % |
+| `modcod_scheme` | `str` | `"5g-nr"` | Capacity scheme: `"5g-nr"`, `"dvb-s2x"`, or `"shannon"` |
+| `nr_mcs_table_downlink` | `str` | `"64qam"` | 5G NR MCS table for downlink (`"64qam"`, `"256qam"`, `"64qam_dfts"`) |
+| `nr_mcs_table_uplink` | `str` | `"64qam_dfts"` | 5G NR MCS table for uplink (`"64qam_dfts"`, `"64qam"`, `"256qam"`) |
+| `nr_overhead_downlink` | `float` | `0.14` | 5G NR OFDM downlink overhead in `[0, 1)` |
+| `nr_overhead_uplink` | `float` | `0.08` | 5G NR OFDM uplink overhead in `[0, 1)` |
+| `rolloff_factor` | `float` | `0.25` | RRC roll-off factor in `[0, 1]` (used when `modcod_scheme="dvb-s2x"`) |
+| `pointing_loss_db` | `float` | `0.0` | Additional pointing/polarization losses in dB |
+| `implementation_margin_db` | `float` | `0.0` | Implementation margin in dB subtracted before MCS/MODCOD selection |
+| `include_sky_noise_downlink` | `bool` | `True` | Add atmospheric/rain sky noise to downlink `rx_tsys_k_downlink` |
+| `use_linear_es_n0` | `bool` | `False` | Use linear AWGN `Es/N0` thresholds when `modcod_scheme="dvb-s2x"` |
+| `downlink_strategy` | `CapacityStrategy or None` | `None` | Optional override for downlink capacity strategy |
+| `uplink_strategy` | `CapacityStrategy or None` | `None` | Optional override for uplink capacity strategy |
 
 Apply it to the topology manager with `set_link_budget_config`:
 
@@ -106,16 +133,16 @@ This stores the config on the manager and propagates it to all existing links. N
 from satgonetem.link_budget.config import AntennaConfig
 
 gnd_antenna_conf = AntennaConfig(
-    diameter=2.0,
+    diameter=1.2,
     efficiency=0.6,
-    sspa_output_power_db=0.0,
-    losses_db=0.0,
+    sspa_output_power_db=15.0,  # 15 dBW (~31.6 W)
+    losses_db=1.0,
 )
 
 sat_antenna_conf = AntennaConfig(
-    diameter=1.0,
+    diameter=0.5,
     efficiency=0.6,
-    sspa_output_power_db=40.0,
+    sspa_output_power_db=10.0,  # 10 dBW (10 W)
     losses_db=1.0,
 )
 ```
@@ -185,19 +212,19 @@ project = create_test_project()
 net_cfg = NetworkConfig(use_budget=True)
 topology = TopologyManager.from_satcom(project, net_cfg)
 
-# Set RF frequencies
+# Set RF frequencies (Ka-band pair)
 topology.set_link_budget_config(
-    LinkBudgetConfig(downlink_freq_ghz=19.0, uplink_freq_ghz=14.25)
+    LinkBudgetConfig(downlink_freq_ghz=19.0, uplink_freq_ghz=29.0)
 )
 
-# Assign antennas
+# Assign antennas (sspa_output_power_db is in dBW)
 topology.set_antenna(
     list(topology.ground_stations.values()),
-    AntennaConfig(diameter=2.0, efficiency=0.6),
+    AntennaConfig(diameter=1.2, efficiency=0.6, sspa_output_power_db=15.0, losses_db=1.0),
 )
 topology.set_antenna(
     list(topology.satellites.values()),
-    AntennaConfig(diameter=1.0, efficiency=0.6, sspa_output_power_db=40.0),
+    AntennaConfig(diameter=0.5, efficiency=0.6, sspa_output_power_db=10.0, losses_db=1.0),
 )
 
 # Start the emulator - GSL capacities are now computed from the budget
@@ -262,8 +289,9 @@ capacity_kbps = service.compute_one_way(inputs)
 
 | Strategy | Description | Typical use |
 |---|---|---|
-| `ModCodCapacityStrategy` | DVB-S2X MODCOD selection | Downlink (realistic modem behaviour) |
-| `ShannonCapacityStrategy` | Shannon theoretical limit | Uplink (upper bound) |
+| `NrMcsCapacityStrategy` | 3GPP TS 38.214 5G NR MCS (`64qam`, `256qam`, `64qam_dfts`) | Default for both downlink and uplink (5G NTN) |
+| `ModCodCapacityStrategy` | ETSI EN 302 307-1/-2 DVB-S2/S2X MODCOD selection | Gateway/feeder links and HTS broadband |
+| `ShannonCapacityStrategy` | Shannon theoretical limit | Theoretical upper-bound benchmarks |
 
 Both implement the `CapacityStrategy` protocol:
 
@@ -342,6 +370,9 @@ pytest tests/services/test_topology_satcom.py -v
 
 ## Related documentation
 
+- [Step-by-Step Link Budget Guide](link_budget_guide.md) — end-to-end walkthrough from loading a simulation file through `update_simulation()`
+- [MODCOD & 5G NR MCS Reference](link_budget_modcod.md) — 3GPP TS 38.214 5G NR MCS tables (DL & UL) and DVB-S2/S2X MODCOD tables
+- [Link Budget Physics](link_budget_physics.md) — full RF equations, sky noise, and modeling assumptions
 - [Data Model Layer](models.md) — `Link.update_link_capacities()` and antenna fields
 - [TopologyManager Internals](services.md) — `set_link_budget_config()` and `set_antenna()`
 - [Network Launchers](launchers.md) — how per-direction capacities reach the backend
