@@ -20,7 +20,7 @@ be reachable at ``NetworkConfig.gonetem_server`` (default
 Examples::
 
     .venv/bin/python scripts/verify_10x10_connectivity.py
-    .venv/bin/python scripts/verify_10x10_connectivity.py --transport docker
+    .venv/bin/python scripts/verify_10x10_connectivity.py --transport grpc
 """
 
 from __future__ import annotations
@@ -358,17 +358,6 @@ def run(args: argparse.Namespace) -> int:
         topology.start_gonetem()
         print(f"GoNetEm started in {time.monotonic() - start:.1f} s", flush=True)
 
-        if args.transport == "docker":
-            nodes = list(topology.satellites.values()) + ground_stations
-            missing = [node.name for node in nodes if node.container is None]
-            if missing:
-                raise RuntimeError(
-                    "launcher did not attach containers: " + ", ".join(missing)
-                )
-            for node in nodes:
-                node.grpc_client = None
-            print("Using docker-py command transport", flush=True)
-
         start = time.monotonic()
         topology.set_ip_addresses()
         print(
@@ -452,7 +441,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--transport",
-        choices=("grpc", "docker"),
+        choices=("grpc",),
         default="grpc",
         help="container command transport (default: grpc)",
     )

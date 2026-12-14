@@ -258,42 +258,16 @@ def test_cleanup_failed_start_clears_state_after_successful_retry():
 # Container attachment
 
 
-def test_attach_containers_logs_missing_containers_and_continues(caplog):
-    runtime = MagicMock()
-    runtime.get.side_effect = [
-        RuntimeError("not found"),
-        SimpleNamespace(attrs={"State": {}}),
-        SimpleNamespace(attrs={"State": {"Pid": "4321"}}),
-    ]
-    launcher = _new_launcher(container_runtime=runtime)
-    launcher._client = MagicMock()
-    nodes = [
-        SimpleNamespace(name="Sat0", container="stale", container_pid=99),
-        SimpleNamespace(name="Sat1", container=None, container_pid=None),
-        SimpleNamespace(name="Gnd0", container=None, container_pid=None),
-    ]
-
-    with caplog.at_level(logging.INFO):
-        launcher._attach_containers(nodes, "prj-1")
-
-    assert [call.args[0] for call in runtime.get.call_args_list] == [
-        "ntmprj-1.Sat0",
-        "ntmprj-1.Sat1",
-        "ntmprj-1.Gnd0",
-    ]
-    # A failed lookup leaves previously attached state untouched.
-    assert nodes[0].container == "stale"
-    assert nodes[0].container_pid == 99
-    assert nodes[1].container is not None
-    assert nodes[1].container_pid is None
-    assert nodes[2].container_pid == 4321
-    assert all(node.grpc_client is launcher._client for node in nodes)
-    assert all(node.project_id == "prj-1" for node in nodes)
-    assert "could not attach container for Sat0: not found" in caplog.text
-    assert "attached 2/3 containers" in caplog.text
-
-
-# close_project
+def test_attach_containers_needs_only_grpc(grpc_client, caplog):
+    launcher = _new_launcher()
+    launcher._client = grpc_client
+    nodes = [SimpleNamespace(name=name) for name in ("Sat0", "Sat1", "Gnd0")]
+    launcher._attach_containers(nodes, "prj")
+    for node in nodes:
+        assert node.grpc_client is grpc_client
+        assert node.project_id == "prj"
+        assert not hasattr(node, "container")
+    assert "could not attach" not in caplog.text
 
 
 def test_close_project_reports_progress_and_closes_channel():
@@ -615,10 +589,6 @@ def test_start_containers_deletes_project_file_on_failure(grpc_client, tmp_path)
     project_file.write_bytes(b"project")
     grpc_client.TopologyRun.side_effect = RuntimeError("topology exploded")
     launcher, connection, _factory = _start_launcher(tmp_path, grpc_client)
-    launcher._command_runner = MagicMock()
-    launcher._command_runner.run.return_value = SimpleNamespace(
-        returncode=0, stdout="", stderr=""
-    )
     with patch.object(launcher, "generate_project", return_value=str(project_file)):
         with pytest.raises(RuntimeError, match="TopologyRun failed"):
             launcher.start_containers([])

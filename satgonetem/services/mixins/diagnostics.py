@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import TYPE_CHECKING
+
+import grpc
 
 from satgonetem.models.ground_station import GroundStation
 from satgonetem.models.link import Link
@@ -68,7 +69,7 @@ class DiagnosticsMixin:
 
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = {
-                executor.submit(self._process_interface_file, path): sat
+                executor.submit(self._read_interface_stats, sat, path): sat
                 for path, sat in zip(paths, satellites, strict=False)
             }
 
@@ -134,7 +135,13 @@ class DiagnosticsMixin:
                                     entry["value"] = usage_bps
                 except FileNotFoundError:
                     logging.debug(f"No interface stats file found for {sat_name}")
-                except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
+                except (
+                    grpc.RpcError,
+                    RuntimeError,
+                    KeyError,
+                    TypeError,
+                    ValueError,
+                ) as e:
                     logging.error(
                         f"Error processing interface file for {sat_name}: {e}"
                     )
@@ -194,6 +201,30 @@ class DiagnosticsMixin:
                     return candidate
         return None
 
+    def _read_interface_stats(self, sat: Satellite, path: str) -> dict[str, int]:
+        if not sat.is_attached:
+            return self._process_interface_file(path)
+        line = sat.execute_command(["tail", "-n", "1", "--", path])
+        return self._parse_interface_stats(line, path)
+
+    @staticmethod
+    def _parse_interface_stats(line: str, path: str) -> dict[str, int]:
+        if not line:
+            return {}
+        try:
+            current_state = json.loads(line)
+        except json.JSONDecodeError as exc:
+            logging.warning("Failed to parse JSON from %s: %s", path, exc)
+            return {}
+        if not isinstance(current_state, dict):
+            logging.warning(
+                "Expected a JSON object in %s, got %s",
+                path,
+                type(current_state).__name__,
+            )
+            return {}
+        return current_state
+
     def _process_interface_file(self, file_path: str) -> dict[str, int]:
         """
         Process an interface monitoring file and return current interface usage.
@@ -214,23 +245,9 @@ class DiagnosticsMixin:
 
             # Get the last line which represents the current state
             last_line = lines[-1].strip()
-            if not last_line:
-                return {}
-
-            current_state = json.loads(last_line)
-            if not isinstance(current_state, dict):
-                logging.warning(
-                    "Expected a JSON object in %s, got %s",
-                    file_path,
-                    type(current_state).__name__,
-                )
-                return {}
-            return current_state
+            return self._parse_interface_stats(last_line, file_path)
         except FileNotFoundError:
             raise
-        except json.JSONDecodeError as e:
-            logging.warning(f"Failed to parse JSON from {file_path}: {e}")
-            return {}
         except OSError as e:
             logging.error(f"Error reading interface file {file_path}: {e}")
             raise
@@ -244,37 +261,26 @@ class DiagnosticsMixin:
         For every satellite, starts a detached tcpdump process per interface writing to:
             <dump_dir>/<satellite_name>_<interface_name>.pcap
 
-        /tmp is shared across all satellite containers, so the directory is created once
-        on the host before spawning workers.
+        Paths are local to each node and need not be mounted on the client.
 
         :param dump_dir: Directory where .pcap files are written.
-                         Defaults to /tmp/interfaces/dump.
+                         Defaults to /tmp/dump.
         """
-        if satellites is None:
-            satellites = list()
-        sats = [
-            s
-            for s in (satellites or [])
-            if hasattr(s, "container") and s.container is not None
-        ]
+        sats = [s for s in (satellites or []) if s.is_attached]
 
         if not sats:
-            logging.warning(
-                "No satellites with associated containers found, skipping tcpdump."
-            )
+            logging.warning("No attached satellites found, skipping tcpdump.")
             return
-
-        # /tmp is shared across all satellite containers — create once on the host
-        os.makedirs(dump_dir, exist_ok=True)
 
         total_sats = len(sats)
         max_workers = min(MAX_WORKERS, total_sats)
 
         def _start_tcpdump(sat):
+            sat.execute_command(["mkdir", "-p", "--", dump_dir])
             for interface in sat.interfaces:
                 iname = interface.get_iname()
                 pcap_file = f"{dump_dir}/{sat.name}_{iname}.pcap"
-                cmd = f"tcpdump -i {iname} -s 96 -w {pcap_file}"
+                cmd = ["tcpdump", "-i", iname, "-s", "96", "-w", pcap_file]
                 sat.execute_command(cmd, detach=True)
 
         ok = 0
@@ -286,14 +292,14 @@ class DiagnosticsMixin:
                 try:
                     fut.result()
                     ok += 1
-                except (RuntimeError, OSError) as e:
+                except (RuntimeError, OSError, grpc.RpcError) as e:
                     error += 1
                     logging.error(f"Failed to start tcpdump on {sat.name}: {e}")
 
     def is_running_tcpdump(self) -> bool:
         """Check if tcpdump is already running on any satellite container."""
         for sat in self.satellites.values():
-            if not hasattr(sat, "container") or sat.container is None:
+            if not sat.is_attached:
                 continue
             try:
                 try:
@@ -301,7 +307,7 @@ class DiagnosticsMixin:
                     return True
                 except RuntimeError:
                     pass
-            except (RuntimeError, OSError) as exc:
+            except (OSError, grpc.RpcError) as exc:
                 logging.warning(
                     "Failed to check tcpdump status on %s: %s", sat.name, exc
                 )
@@ -356,13 +362,13 @@ class DiagnosticsMixin:
             satellites = list(self.satellites.values())
 
         for sat in satellites:
-            if not hasattr(sat, "container") or sat.container is None:
+            if not sat.is_attached:
                 continue
             try:
                 # Kill tcpdump processes
                 sat.execute_command("pkill tcpdump")
                 logging.info(f"Disabled tcpdump on {sat.name}")
-            except (RuntimeError, OSError) as e:
+            except (RuntimeError, OSError, grpc.RpcError) as e:
                 logging.error(f"Failed to disable tcpdump on {sat.name}: {e}")
 
     def get_topology_summary(self) -> dict[str, Any]:
@@ -472,7 +478,7 @@ class DiagnosticsMixin:
             logging.warning(f"Node '{node}' not found in topology")
             return {"output": "", "error": f"Node '{node}' not found"}
 
-        if not hasattr(target_node, "container") or target_node.container is None:
+        if not target_node.is_attached:
             logging.warning(
                 f"Node '{node}' does not have an associated container to execute commands on"
             )
@@ -481,7 +487,7 @@ class DiagnosticsMixin:
         try:
             output = target_node.execute_command(command)
             return {"output": output, "error": ""}
-        except (RuntimeError, OSError) as e:
+        except (RuntimeError, OSError, grpc.RpcError) as e:
             logging.error(f"Error executing command on node '{node}': {e}")
             return {"output": "", "error": str(e)}
 

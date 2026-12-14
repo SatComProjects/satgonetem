@@ -8,7 +8,7 @@ reachability across all hops.
 
 Examples:
     .venv/bin/python scripts/verify_srmpls.py
-    .venv/bin/python scripts/verify_srmpls.py --transport docker
+    .venv/bin/python scripts/verify_srmpls.py --transport grpc
 """
 
 from __future__ import annotations

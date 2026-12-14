@@ -69,7 +69,9 @@ class SRMPLSRouteInstaller:
         error = 0
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = {
-                pool.submit(enable_mpls, node): node for node in nodes if node.container
+                pool.submit(enable_mpls, node): node
+                for node in nodes
+                if node.is_attached
             }
             for fut in as_completed(futures):
                 node = futures[fut]
@@ -233,7 +235,7 @@ class SRMPLSRouteInstaller:
             futures = [
                 pool.submit(install_sr_forwarding, sat)  # type: ignore[arg-type]
                 for sat in all_sats
-                if sat.container
+                if sat.is_attached
             ]
             for fut in as_completed(futures):
                 try:
@@ -305,7 +307,7 @@ class SRMPLSRouteInstaller:
             futures = [
                 pool.submit(install_gs_routes, gs)  # type: ignore[arg-type]
                 for gs in self._topology.ground_stations.values()
-                if gs.container
+                if gs.is_attached
             ]
             for fut in as_completed(futures):
                 try:
@@ -361,13 +363,13 @@ class SRMPLSRouteInstaller:
         active_ids = {
             sat.id
             for sat in self._topology.satellites.values()
-            if sat.is_addressable() and sat.container
+            if sat.is_addressable() and sat.is_attached
         }
         for sat_id, cached in list(prev_sat_routes.items()):
             if sat_id in active_ids:
                 continue
             sat = self._topology.satellites.get(sat_id)
-            if sat is not None and sat.container:
+            if sat is not None and sat.is_attached:
                 foreign_keys = cached_route_keys(prev_node_sid_routes.get(sat_id, []))
                 stale, _ = route_changes(cached, [], foreign_keys)
                 if stale:
@@ -413,7 +415,7 @@ class SRMPLSRouteInstaller:
                     for satellite in self._topology.satellites.values()
                     if satellite.is_addressable()
                 ]
-                if sat.container
+                if sat.is_attached
             ]
             for fut in as_completed(futures):
                 try:

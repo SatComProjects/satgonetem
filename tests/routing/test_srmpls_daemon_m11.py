@@ -67,7 +67,8 @@ def _make_satellite(node_id: int, loopback: str) -> Satellite:
 def _make_ground_station(node_id: int, loopback: str) -> GroundStation:
     gs = GroundStation(f"Gnd{node_id}")
     gs.loopback.set_ip(loopback)
-    gs.container = object()
+    gs.grpc_client = object()
+    gs.project_id = "prj"
     gs.execute_command = lambda command: ""
     return gs
 

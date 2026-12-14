@@ -16,7 +16,7 @@ def _node(node_id: int = 7, name: str = "GS1") -> MagicMock:
     node = MagicMock()
     node.id = node_id
     node.name = name
-    node.container = object()
+    node.is_attached = True
     return node
 
 
@@ -76,7 +76,7 @@ class TestFlushNode:
     def test_containerless_node_is_skipped(self) -> None:
         caches = [{}]
         node = _node()
-        node.container = None
+        node.is_attached = False
 
         SRMPLSTeardown(caches).flush_node(node)
 

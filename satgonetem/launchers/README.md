@@ -8,7 +8,7 @@ All launchers inherit from `NetworkLauncher` ([base_launcher.py](base_launcher.p
 
 | Method | When called | Responsibility |
 |---|---|---|
-| `start_containers(nodes, workers, progress_cb, controller=False, links=None)` | Once, at project start | Start one container per node; attach `node.container` and `node.container_pid`; return `(container_time, link_time)` |
+| `start_containers(nodes, workers, progress_cb, controller=False, links=None)` | Once, at project start | Start one container per node; attach `node.grpc_client` and `node.project_id`; return `(container_time, link_time)` |
 | `wire_links(links, workers, progress_cb)` | Once, after containers are up | Create veth pairs for every active link and apply initial netem/TBF qdiscs |
 | `close_project(progress_cb)` | On project shutdown | Remove all containers and clean up network state |
 | `update_link(link)` | Every simulation step, per changed link | Push new delay / rate to both ends of an existing link |
@@ -24,7 +24,7 @@ The constructor accepts `project_name`, the three capacity defaults, `netem_limi
 ### `GoNetEmLauncher` ([gonetem_launcher.py](gonetem_launcher.py))
 
 The implementation is composed from `gonetem_client.py` (gRPC),
-`gonetem_lifecycle.py` (start/wire/links/close), `gonetem_cleanup.py` (Docker
+`gonetem_lifecycle.py` (start/wire/links/close), `gonetem_cleanup.py` (gRPC
 cleanup), and `gonetem_project.py` (YAML/.gnet generation).
 
 gRPC-based backend that delegates all network operations to a running GoNetEm daemon.
@@ -33,7 +33,7 @@ gRPC-based backend that delegates all network operations to a running GoNetEm da
 
 1. Subclass `NetworkLauncher`.
 2. Implement all eight abstract methods listed above.
-3. In `start_containers`, set `node.container` and `node.container_pid` on every node — the rest of the system relies on these for `exec_run` calls (routing, FRR, monitoring, etc.).
+3. In `start_containers`, set `node.grpc_client` and `node.project_id` for NodeRun.
 4. Register the launcher with `register_launcher("MY_BACKEND", MyLauncher)` and set `network_launcher="MY_BACKEND"`.
 
 ```python
@@ -45,8 +45,8 @@ class MyLauncher(NetworkLauncher):
         self, nodes, workers=64, progress_cb=None, controller=False, links=None
     ):
         for node in nodes:
-            node.container = ...  # container handle via ContainerRuntime
-            node.container_pid = ...  # kernel PID (int)
+            node.grpc_client = ...
+            node.project_id = ...
         return (0.0, 0.0)
 
     def wire_links(self, links, workers=64, progress_cb=None): ...

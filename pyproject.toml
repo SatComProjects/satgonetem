@@ -24,7 +24,6 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
-    "docker>=7.1.0",
     "grpcio>=1.80.0",
     "matplotlib>=3.10.0",
     "networkx>=3.4.0",
@@ -48,6 +47,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+hil = ["docker>=7.1.0"]
 tui = ["textual>=8.2.8,<9"]
 extra = [
     "itur>=0.4.0",

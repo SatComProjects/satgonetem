@@ -604,7 +604,7 @@ class StaticRoutingDaemon(RoutingDaemon):
         ``ip -6 -force -batch -``.
 
         Args:
-            device: A node object with a .container attribute.
+            device: A node supporting execute_command().
             lines: List of ip command strings (without the leading 'ip').
         """
         v4_lines = [line for line in lines if ":" not in line]

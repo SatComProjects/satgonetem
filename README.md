@@ -70,8 +70,11 @@ SatGoNetem bridges orbital mechanics and Linux network emulation. It computes sa
 ## Requirements
 
 - Linux (kernel netlink operations require a Linux host)
-- Docker daemon running and accessible
-- GoNetEm
+- A reachable GoNetEm gRPC server with NodeRun and the node images available
+  on its Docker daemon. Remote and Docker-in-Docker servers work without
+  client-side Docker access.
+- For local HIL wiring only, install `satgonetem[hil]` on the Docker host.
+  The optional OVS controller bridge also requires the local Docker CLI.
 - Python >= 3.10
 
 ## Installation
@@ -421,9 +424,6 @@ python scripts/verify_connectivity.py
 
 # 10x10 Walker constellation: 5-minute steps, per-step link churn, 220 pings
 python scripts/verify_10x10_connectivity.py
-
-# Same, when GoNetEm NodeRun cannot exec into containers in the environment
-python scripts/verify_connectivity.py --transport docker
 ```
 
 ## Continuous integration and releases

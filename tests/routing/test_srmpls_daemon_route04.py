@@ -33,7 +33,7 @@ class _RecordingNode:
     def __init__(self, node_id, name, *, fail=False):
         self.id = node_id
         self.name = name
-        self.container = object()
+        self.is_attached = True
         self.interfaces = []
         self.commands = []
         self._fail = fail

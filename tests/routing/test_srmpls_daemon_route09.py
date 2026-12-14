@@ -40,7 +40,7 @@ def make_node(name: str, node_id: int) -> MagicMock:
     node = MagicMock()
     node.name = name
     node.id = node_id
-    node.container = object()
+    node.is_attached = True
     node.execute_command.side_effect = RuntimeError("container error")
     return node
 

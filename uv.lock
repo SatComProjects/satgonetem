@@ -3941,7 +3941,6 @@ source = { editable = "." }
 dependencies = [
     { name = "astropy", version = "6.1.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "astropy", version = "8.0.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "docker" },
     { name = "fastapi" },
     { name = "grpcio" },
     { name = "igraph" },
@@ -3982,6 +3981,9 @@ dev = [
 extra = [
     { name = "itur" },
 ]
+hil = [
+    { name = "docker" },
+]
 tui = [
     { name = "textual" },
 ]
@@ -3989,7 +3991,7 @@ tui = [
 [package.metadata]
 requires-dist = [
     { name = "astropy", specifier = ">=6.1.7" },
-    { name = "docker", specifier = ">=7.1.0" },
+    { name = "docker", marker = "extra == 'hil'", specifier = ">=7.1.0" },
     { name = "fastapi", specifier = ">=0.110.0" },
     { name = "grpcio", specifier = ">=1.80.0" },
     { name = "igraph", specifier = ">=1.0.0" },
@@ -4017,7 +4019,7 @@ requires-dist = [
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.29.0" },
     { name = "yaspin", specifier = ">=3.0.0" },
 ]
-provides-extras = ["tui", "extra", "dev"]
+provides-extras = ["hil", "tui", "extra", "dev"]
 
 [[package]]
 name = "scikit-learn"

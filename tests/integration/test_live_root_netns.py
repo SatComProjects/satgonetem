@@ -51,7 +51,13 @@ def test_create_veth_between_container_namespaces(
     require_root: None, live_env: LiveEnvironment
 ) -> None:
     """Production ``create_veth`` wires two namespaces and restores the host."""
-    docker_client = live_env.docker
+    try:
+        from docker import DockerClient
+    except ImportError:
+        pytest.fail(
+            "Root namespace tests require the hil extra and a local Docker daemon"
+        )
+    docker_client = DockerClient.from_env(timeout=5)
     base_name = unique_project_name("satgonetem-live-root")
     names = [f"{base_name}-a", f"{base_name}-b"]
     containers = []
@@ -105,6 +111,7 @@ def test_create_veth_between_container_namespaces(
                 container.remove(force=True)
             except Exception as exc:  # noqa: BLE001 - collect every failure
                 cleanup_errors.append(f"could not remove {container.name}: {exc!r}")
+        docker_client.close()
         if cleanup_errors:
             raise RuntimeError(
                 "root namespace cleanup failed:\n"

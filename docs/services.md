@@ -581,7 +581,9 @@ satellite container, after the links are wired, and `stop_gonetem()` /
 `force_stop_gonetem()` stop the samplers before the project is closed. A
 sampler failure is logged and skipped; it never aborts network startup.
 Samplers write one file per satellite under `/tmp/interfaces/`, named
-`<project_name>.<SatN>`. The host and every node container share `/tmp`.
+`<project_name>.<SatN>`. The monitor reads the latest sample via `NodeRun`.
+The tcpdump directory and capture files also live inside each node. Use
+`capture_interface` for a bounded capture streamed back to the client.
 
 Each file is JSON Lines: every line is one sample, and the **last line** is the
 current state. For example:

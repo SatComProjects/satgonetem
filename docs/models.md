@@ -80,8 +80,7 @@ assert node.id == 7
 | `loopback` | `Interface("lo", iface_type="lo")`, assigned a `/32` by the address plan |
 | `ipv4_routing_table` | `RoutingEntry` objects installed by the routing daemon |
 | `ipv4_previous_routing_table` | Previous table used for diffing |
-| `container` | Container handle attached by the launcher; accessed through `ContainerRuntime` |
-| `container_pid` | Container PID used for netns operations |
+| `is_attached` | True when the node has a gRPC client and a nonempty project ID |
 | `grpc_client`, `project_id` | GoNetEm `NodeRun` context |
 | `image` | Container image override |
 | `antenna` | Optional `link_budget.antenna.Antenna` |
@@ -104,19 +103,14 @@ assert iface.get_iname() == "eth1"
 `peer.name` matches `<peer.name>.<self.id>`. It logs a warning if no match is
 found and never raises for a missing interface.
 
-`create_dummy_interface(name)` and `connect_to(peer, ...)` resolve container
-PIDs and delegate namespace/veth work to the injected `NetworkNamespace`
-adapter. Tests can replace `node.network_namespace`; the defaults use `setns`
-and pyroute2.
+`create_dummy_interface(name)` creates and enables the interface through
+`NodeRun`. Explicit `connect_to(peer, ...)` veth wiring requires local Linux
+namespaces and the `hil` extra. Its PID resolver and namespace adapter are injectable.
 
 ### Command execution
 
-`execute_command()` has two paths:
-
-1. **GoNetEm gRPC `NodeRun`** when `node.grpc_client` is set, the command is
-   not detached, and `use_docker_cli=False`.
-2. **`ContainerRuntime.exec`** otherwise (including every detached command);
-   the default adapter uses docker-py `exec_run`.
+`execute_command()` accepts shell text or an argument list. All commands go
+through GoNetEm `NodeRun`. Use `timeout_s` for a per-call deadline.
 
 ```python
 stdout = node.execute_command("ip -brief address")
@@ -125,12 +119,12 @@ node.execute_command("tcpdump -i eth0 -w /tmp/dump.pcap", detach=True)
 
 `ok_exit_codes` lets tools that return non-zero on a normal run (for example
 `ping` with no replies) avoid raising. Detached commands always return `""`.
-If `NodeRun` reports `UNIMPLEMENTED`, execution transparently falls back to
-Docker.
+Detached execution launches `nohup` with standard streams redirected. Success
+confirms the shell launch only. RPC errors propagate, including `UNIMPLEMENTED`.
 
-`execute_command_docker()` remains public as the explicit Docker-only path.
-`node.container_runtime` and `node.network_namespace` are injectable test
-seams; no Docker or pyroute2 imports remain in `models/node.py`.
+Use `node.is_attached` for readiness and `node.image` for the configured image.
+The Docker handle, PID, `execute_command_docker()` and `use_docker_cli` have
+been removed. Use project status to check whether a node is running.
 
 ### Address application
 
