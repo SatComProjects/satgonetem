@@ -292,8 +292,11 @@ Optional dual-stack IPv6 addressing is available with
 `NetworkConfig(ipv6_enabled=True)`. It uses private ULA pools
 (`fd00:1::/40` ground stations, `fd00:2::/40` satellites, `fd00:3::/40` user
 terminals), `/64` node blocks, `/128` loopbacks, and `/127` point-to-point
-links. IPv6 addressing is independent of the IPv4 plan; IPv6 routing and
-traffic are not implemented yet.
+links. When `ipv6_enabled=True`, static routing (`/128` loopback routes),
+FRR OSPF (OSPFv3), and FRR IS-IS install IPv6 routes alongside IPv4, and
+`PingConfig(ip_version=6)`, `Iperf3Config(ip_version=6)`,
+`connectivity_matrix(ip_version=6)`, and YAML `traffic` entries with
+`ip_version: 6` run end-to-end over IPv6.
 
 The pools are configurable via `NetworkConfig`:
 

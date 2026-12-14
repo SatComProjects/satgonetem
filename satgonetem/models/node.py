@@ -46,6 +46,8 @@ class Node:
         self.ipv4_routing_table: list[RoutingEntry] = []
         self.interfaces: list[Interface] = []
         self.ipv4_previous_routing_table: list[RoutingEntry] = []
+        self.ipv6_routing_table: list[RoutingEntry] = []
+        self.ipv6_previous_routing_table: list[RoutingEntry] = []
         self.entries_to_edit: list[Any] = []
         self.type: str
         self.command_output = ""

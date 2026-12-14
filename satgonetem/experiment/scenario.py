@@ -127,6 +127,7 @@ class TrafficSpec:
     count: int = 10
     protocol: str = "TCP"
     bandwidth_mbps: float = 0.0
+    ip_version: int = 4
 
     def __post_init__(self) -> None:
         _non_empty_str(self.src, "traffic.src")
@@ -144,6 +145,10 @@ class TrafficSpec:
             or self.count < 1
         ):
             raise ScenarioError("traffic.count must be a positive integer")
+        if isinstance(self.ip_version, bool) or self.ip_version not in (4, 6):
+            raise ScenarioError(
+                f"traffic.ip_version must be 4 or 6, got {self.ip_version!r}"
+            )
 
     @classmethod
     def from_mapping(
@@ -161,6 +166,7 @@ class TrafficSpec:
                 "count",
                 "protocol",
                 "bandwidth_mbps",
+                "ip_version",
             },
             label,
         )
@@ -173,6 +179,11 @@ class TrafficSpec:
         if protocol not in {"TCP", "UDP"}:
             raise ScenarioError(
                 f"{label}.protocol must be 'TCP' or 'UDP', got {protocol!r}"
+            )
+        raw_ip_version = data.get("ip_version", 4)
+        if isinstance(raw_ip_version, bool) or raw_ip_version not in (4, 6):
+            raise ScenarioError(
+                f"{label}.ip_version must be 4 or 6, got {raw_ip_version!r}"
             )
         return cls(
             src=_non_empty_str(data.get("src"), f"{label}.src"),
@@ -187,10 +198,11 @@ class TrafficSpec:
             bandwidth_mbps=_number(
                 data.get("bandwidth_mbps", 0.0), f"{label}.bandwidth_mbps"
             ),
+            ip_version=raw_ip_version,
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "src": self.src,
             "dst": self.dst,
             "tool": self.tool,
@@ -200,6 +212,9 @@ class TrafficSpec:
             "protocol": self.protocol,
             "bandwidth_mbps": self.bandwidth_mbps,
         }
+        if self.ip_version != 4:
+            payload["ip_version"] = self.ip_version
+        return payload
 
 
 @dataclass(frozen=True)
@@ -546,6 +561,13 @@ class Scenario:
         station_names = [station.name for station in self.ground_stations]
         if len(station_names) != len(set(station_names)):
             raise ScenarioError("ground-station names must be unique")
+        if any(spec.ip_version == 6 for spec in self.traffic) and (
+            self.network.get("ipv6_enabled") is False
+        ):
+            raise ScenarioError(
+                "IPv6 traffic (ip_version=6) cannot be used when "
+                "network.ipv6_enabled is False"
+            )
         if (
             not isinstance(self.optical_link_model, str)
             or self.optical_link_model.lower() not in _OPTICAL_LINK_MODELS

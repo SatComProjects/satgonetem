@@ -26,6 +26,7 @@ recorded in [../adr/](../adr/).
 | [0014 — Experiment terminal console](0014-experiment-tui.md) | 10 | Implemented |
 | [0015 — SatComTopology event bus integration](0015-satcom-event-bus.md) | 11 | Implemented |
 | [0016 — Optical inter-satellite links](0016-optical-links.md) | 12 | Implemented |
+| [0017 — End-to-end IPv6 routing and traffic](0017-ipv6-routing-and-traffic.md) | 13 | Implemented |
 
 Dated amendment sections are normative. They extend an implemented spec without
 rewriting its original implementation record.

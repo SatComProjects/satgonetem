@@ -259,7 +259,7 @@ class ExperimentRunner:
                 topology.ping(
                     source,
                     destination,
-                    PingConfig(count=spec.count),
+                    PingConfig(count=spec.count, ip_version=spec.ip_version),
                 )
             )
 
@@ -273,6 +273,7 @@ class ExperimentRunner:
                     protocol=spec.protocol,
                     duration=max(1, int(round(spec.duration_s))),
                     bandwidth_mbps=spec.bandwidth_mbps,
+                    ip_version=spec.ip_version,
                 ),
             )
         )

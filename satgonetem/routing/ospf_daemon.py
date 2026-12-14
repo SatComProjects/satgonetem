@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from satgonetem.routing.commands import assign_ips
+from satgonetem.routing.commands import assign_ips, enable_ipv6_forwarding
 from satgonetem.routing.frr_daemon import FRRRoutingDaemon
 from satgonetem.routing.frr_service import apply_frr_config
 
@@ -21,7 +21,7 @@ OSPF_DEAD_COUNT = 3
 
 
 class OSPFDaemon(FRRRoutingDaemon):
-    """FRR-based OSPF v2 routing daemon.
+    """FRR-based OSPF v2 (and optional OSPFv3 for IPv6) routing daemon.
 
     Writes an integrated FRR OSPF configuration to each container and starts
     or reloads FRR. When new links are added, rebuilds and reloads the config
@@ -36,16 +36,27 @@ class OSPFDaemon(FRRRoutingDaemon):
         Args:
             node: The node to configure.
         """
+        ipv6_enabled = getattr(self.topology, "ipv6_enabled", False) is True
+        if ipv6_enabled:
+            _enable_ipv6_forwarding(node)
         _assign_ips(node)
-        config = _build_ospf_config(node)
+        config = (
+            _build_ospf_config(node, ipv6_enabled=True)
+            if ipv6_enabled
+            else _build_ospf_config(node)
+        )
         _apply_config(node, config)
 
 
-def _build_ospf_config(node: Node) -> str:
-    """Build a complete integrated FRR OSPF v2 configuration for one node.
+def _build_ospf_config(node: Node, *, ipv6_enabled: bool = False) -> str:
+    """Build a complete integrated FRR OSPF configuration for one node.
+
+    When *ipv6_enabled* is True, includes OSPFv3 (``router ospf6`` and
+    per-interface ``ipv6 ospf6`` directives) alongside OSPF v2.
 
     Args:
         node: The node whose loopback IP, name, and interfaces are used.
+        ipv6_enabled: Include OSPFv3 configuration when True.
 
     Returns:
         An FRR configuration file as a string.
@@ -57,10 +68,19 @@ def _build_ospf_config(node: Node) -> str:
         "log syslog informational",
         "service integrated-vtysh-config",
         "!",
+    ]
+    if ipv6_enabled:
+        lines += ["ipv6 forwarding", "!"]
+    lines += [
         "interface lo",
         f" ip ospf area {OSPF_AREA}",
-        "!",
     ]
+    if ipv6_enabled:
+        lines += [
+            f" ipv6 ospf6 area {OSPF_AREA}",
+            " ipv6 ospf6 passive",
+        ]
+    lines.append("!")
     for iface in node.interfaces:
         peer_name = iface.peer.name if iface.peer is not None else "unknown"
         lines += [
@@ -70,14 +90,30 @@ def _build_ospf_config(node: Node) -> str:
             f" ip ospf hello-interval {OSPF_HELLO_INTERVAL}",
             f" ip ospf dead-interval {dead_interval}",
             f" ip ospf area {OSPF_AREA}",
-            "!",
         ]
+        if ipv6_enabled:
+            lines += [
+                " ipv6 ospf6 network point-to-point",
+                f" ipv6 ospf6 hello-interval {OSPF_HELLO_INTERVAL}",
+                f" ipv6 ospf6 dead-interval {dead_interval}",
+                f" ipv6 ospf6 area {OSPF_AREA}",
+            ]
+        lines.append("!")
     lines += [
         "router ospf",
         f" ospf router-id {node.loopback.ipv4}",
         " passive-interface lo",
         " redistribute connected",
         "!",
+    ]
+    if ipv6_enabled:
+        lines += [
+            "router ospf6",
+            f" ospf6 router-id {node.loopback.ipv4}",
+            " redistribute connected",
+            "!",
+        ]
+    lines += [
         "line vty",
         "!",
     ]
@@ -95,3 +131,4 @@ def _apply_config(node: Node, config: str) -> None:
 
 
 _assign_ips = assign_ips
+_enable_ipv6_forwarding = enable_ipv6_forwarding

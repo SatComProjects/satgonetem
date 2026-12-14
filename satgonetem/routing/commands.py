@@ -31,11 +31,32 @@ def build_ip_batch_command(node: Any) -> str | None:
     return f"echo {encoded} | base64 -d | ip -force -batch -"
 
 
+def build_ipv6_batch_command(node: Any) -> str | None:
+    """Build the base64 ``ip -6 -batch`` command for a node's IPv6 addresses.
+
+    Returns None when there are no IPv6 addresses to assign.
+    """
+    lines = []
+    for iface in node.interfaces:
+        ip = getattr(iface, "ipv6", None)
+        if ip:
+            prefix_len = getattr(iface, "ipv6_prefix_len", 127)
+            lines.append(f"addr replace {ip}/{prefix_len} dev {iface.get_iname()}")
+    if getattr(node.loopback, "ipv6", None):
+        lines.append(f"addr replace {node.loopback.ipv6}/128 dev lo")
+    if not lines:
+        return None
+    return encode_ipv6_batch(lines)
+
+
 def assign_ips(node: Any) -> None:
     """Assign interface/loopback addresses through an idempotent batch."""
     command = build_ip_batch_command(node)
     if command is not None:
         node.execute_command(command)
+    command_v6 = build_ipv6_batch_command(node)
+    if command_v6 is not None:
+        node.execute_command(command_v6)
 
 
 def encode_ip_batch(lines: list[str]) -> str:
@@ -43,6 +64,18 @@ def encode_ip_batch(lines: list[str]) -> str:
     payload = "\n".join(lines)
     encoded = base64.b64encode(payload.encode()).decode()
     return f"echo {encoded} | base64 -d | ip -force -batch -"
+
+
+def encode_ipv6_batch(lines: list[str]) -> str:
+    """Encode iproute2 IPv6 batch lines for ``ip -6 -force -batch -``."""
+    payload = "\n".join(lines)
+    encoded = base64.b64encode(payload.encode()).decode()
+    return f"echo {encoded} | base64 -d | ip -6 -force -batch -"
+
+
+def enable_ipv6_forwarding(node: Any) -> None:
+    """Enable IPv6 forwarding inside a node's container."""
+    node.execute_command("sysctl -w net.ipv6.conf.all.forwarding=1")
 
 
 def enable_mpls_commands(node: Any, *, load_modules: bool = True) -> list[str]:

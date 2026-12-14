@@ -28,7 +28,7 @@ def _is_iperf3_server_listening(
         True when the listener/process was observed, False when it was not,
         or None when the probe could not be executed (e.g. a mocked node).
     """
-    port_token = f"{listen_ip}:{port}"
+    port_token = f"[{listen_ip}]:{port}" if ":" in listen_ip else f"{listen_ip}:{port}"
     # Bracketed so pgrep -f cannot match the wrapper sh -c command line that
     # carries the pattern itself.
     process_pattern = f"[i]perf3 -s -1 -B {listen_ip} -p {port}"

@@ -185,10 +185,11 @@ collector never raises because a monitoring file is missing.
 
 ## Connectivity matrix
 
-`satgonetem.connectivity.build_connectivity_matrix(nodes)` pings every ordered
-pair and returns typed `ConnectivityResult` objects with reachability, packet
-loss, and RTT min/avg/max. `ConnectivityMatrix.to_dict()` and `to_json()`
-serialize the result for reports or CI. `TopologyManager.connectivity_matrix()`
+`satgonetem.connectivity.build_connectivity_matrix(nodes, ip_version=4)` pings
+every ordered pair (over IPv4 or IPv6 when `ip_version=6`) and returns typed
+`ConnectivityResult` objects with reachability, packet loss, and RTT
+min/avg/max. `ConnectivityMatrix.to_dict()` and `to_json()` serialize the
+result for reports or CI. `TopologyManager.connectivity_matrix(ip_version=4)`
 is the convenience wrapper for the current addressable nodes.
 
 `test_connectivity()` remains as a printing wrapper for compatibility. It is
@@ -197,7 +198,10 @@ unbounded by default so the legacy API keeps working for large topologies; pass
 
 ## Known limitations
 
-- IPv6 is addressing-only; IPv6 routing and traffic are not implemented.
+- IPv6 routing is supported by `static`, `dynamic-ospf` (OSPFv3), and
+  `dynamic-isis` (IPv6 IS-IS), and IPv6 traffic is supported by `ping` and
+  `iperf3` (`ip_version: 6`). `sr-mpls`, `iperf2`, and `hping3` remain
+  IPv4-only.
 - The scenario runner does not yet use `FlowScheduler`'s shared `t0`; traffic
   therefore requires `tick_s=1` and real-time pacing.
 - No deterministic seed/replay, pause/resume, or Prometheus endpoint yet.

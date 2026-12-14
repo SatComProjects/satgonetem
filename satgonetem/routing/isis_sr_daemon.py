@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from satgonetem.routing.commands import (
     assign_ips,
+    enable_ipv6_forwarding,
     enable_mpls,
     format_net_address,
 )
@@ -50,13 +51,20 @@ class ISISSRDaemon(FRRRoutingDaemon):
 
     def _init_node(self, node: Node) -> None:
         """Enable MPLS, assign IPs, build FRR IS-IS SR config, and start FRR."""
+        ipv6_enabled = getattr(self.topology, "ipv6_enabled", False) is True
         _enable_mpls(node)
+        if ipv6_enabled:
+            _enable_ipv6_forwarding(node)
         _assign_ips(node)
-        config = _build_isis_sr_config(node)
+        config = (
+            _build_isis_sr_config(node, ipv6_enabled=True)
+            if ipv6_enabled
+            else _build_isis_sr_config(node)
+        )
         _apply_config(node, config)
 
 
-def _build_isis_sr_config(node: Node) -> str:
+def _build_isis_sr_config(node: Node, *, ipv6_enabled: bool = False) -> str:
     """Build a complete integrated FRR IS-IS + SR-MPLS configuration for one node.
 
     The configuration includes:
@@ -64,9 +72,12 @@ def _build_isis_sr_config(node: Node) -> str:
     - Loopback passive IS-IS interface
     - Per-interface point-to-point IS-IS with timers and BFD
     - ``router isis`` block with ISO NET, wide metrics, and SR-MPLS SRGB + node prefix-SID
+    - When *ipv6_enabled* is True, ``ipv6 forwarding`` and ``ipv6 router isis``
+      on ``lo`` and all transit interfaces.
 
     Args:
         node: The node whose loopback IP, node ID, name, and interfaces are used.
+        ipv6_enabled: Include IPv6 IS-IS directives when True.
 
     Returns:
         An FRR configuration file as a string.
@@ -78,8 +89,16 @@ def _build_isis_sr_config(node: Node) -> str:
         "log syslog informational",
         "service integrated-vtysh-config",
         "!",
+    ]
+    if ipv6_enabled:
+        lines += ["ipv6 forwarding", "!"]
+    lines += [
         "interface lo",
         f" ip router isis {ISIS_INSTANCE}",
+    ]
+    if ipv6_enabled:
+        lines.append(f" ipv6 router isis {ISIS_INSTANCE}")
+    lines += [
         " isis passive",
         "!",
     ]
@@ -96,6 +115,10 @@ def _build_isis_sr_config(node: Node) -> str:
             f"interface {iname}",
             f" ! {link_type} to {peer_name}",
             f" ip router isis {ISIS_INSTANCE}",
+        ]
+        if ipv6_enabled:
+            lines.append(f" ipv6 router isis {ISIS_INSTANCE}")
+        lines += [
             " isis network point-to-point",
             f" isis hello-interval {ISIS_HELLO_INTERVAL}",
             f" isis hello-multiplier {ISIS_HELLO_MULTIPLIER}",
@@ -133,3 +156,4 @@ def _apply_config(node: Node, config: str) -> None:
 _format_net_address = format_net_address
 _enable_mpls = enable_mpls
 _assign_ips = assign_ips
+_enable_ipv6_forwarding = enable_ipv6_forwarding
