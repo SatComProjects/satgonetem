@@ -6,7 +6,7 @@ import logging
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sat_com_model.models import Link as SatComLink
 
@@ -14,6 +14,11 @@ from satgonetem.models.ground_station import GroundStation
 from satgonetem.models.link import Link
 from satgonetem.models.satellite import Satellite
 from satgonetem.services.mixins.simulation_loop import ensure_simulation_lock
+from satgonetem.services.satcom_event_bridge import (
+    NormalizedLinkEvent,
+    SatComEventBridge,
+    TickDelta,
+)
 from satgonetem.services.satcom_link_factory import (
     create_link_from_satcom_link,
     create_test_link,
@@ -26,6 +31,55 @@ from satgonetem.services.topology_link_plan import (
 
 if TYPE_CHECKING:
     from satgonetem.models.node import Node
+
+
+def _apply_link_active_state(link: Any, new_active: bool) -> None:
+    """Update *link*'s active flag and add/remove markers in one place (DRY)."""
+    if new_active:
+        link.to_remove = False
+        link.to_delete = False
+    if link.is_active != new_active:
+        link.is_active = new_active
+        if new_active:
+            link.to_add = True
+            link.to_remove = False
+        else:
+            link.to_add = False
+            link.to_remove = True
+
+
+def _collect_pending_link_ops(links: dict[Any, Link]) -> dict[str, list[Link]]:
+    """Bucket links by pending add/update/remove flags in a single pass."""
+    links_to_add: list[Link] = []
+    links_to_update: list[Link] = []
+    links_to_remove: list[Link] = []
+    for link in links.values():
+        if getattr(link, "to_remove", False):
+            links_to_remove.append(link)
+            continue
+        if getattr(link, "to_add", False):
+            links_to_add.append(link)
+        elif getattr(link, "to_update", False):
+            links_to_update.append(link)
+    return {
+        "links_to_add": links_to_add,
+        "links_to_update": links_to_update,
+        "links_to_remove": links_to_remove,
+    }
+
+
+def _apply_event_metadata(link: Link, event: NormalizedLinkEvent) -> None:
+    """Copy optional v5 telemetry metadata from *event* onto *link*."""
+    if event.elevation_deg is not None:
+        link.elevation_deg = event.elevation_deg
+    if event.estimated_duration_s is not None:
+        link.estimated_duration_s = event.estimated_duration_s
+    if event.estimated_disconnection_time is not None:
+        link.estimated_disconnection_time = event.estimated_disconnection_time
+    if event.temporary_unavailable is not None:
+        link.temporary_unavailable = bool(event.temporary_unavailable)
+    if event.recovery_time is not None:
+        link.recovery_time = event.recovery_time
 
 
 class TopologySyncMixin:
@@ -42,6 +96,9 @@ class TopologySyncMixin:
         self._assign_interfaces_to_nodes()
         self._add_loopback_interfaces_to_list()
         _ = self.check_for_updates()  # Init hashes
+        event_bridge = getattr(self, "_event_bridge", None)
+        if event_bridge is not None:
+            event_bridge.clear()
 
     def _sync_satellites(self) -> None:
         """Sync all satellites from the simulation manager into self.satellites.
@@ -198,25 +255,14 @@ class TopologySyncMixin:
                     # leave the wrapper pointing at an object that is no longer
                     # in the simulation manager.
                     link.satcom_object = sat_com_link
-                    new_active = getattr(
-                        sat_com_link,
-                        "is_active",
-                        not getattr(sat_com_link, "disabled", False),
+                    new_active = bool(
+                        getattr(
+                            sat_com_link,
+                            "is_active",
+                            not getattr(sat_com_link, "disabled", False),
+                        )
                     )
-                    if new_active:
-                        # The key is present again (or never left) and the
-                        # link is active. A stale removal marker from an
-                        # earlier failed delete must not tear down a live link.
-                        link.to_remove = False
-                        link.to_delete = False
-                    if link.is_active != new_active:
-                        link.is_active = new_active
-                        if new_active:
-                            link.to_add = True
-                            link.to_remove = False
-                        else:
-                            link.to_add = False
-                            link.to_remove = True
+                    _apply_link_active_state(link, new_active)
                     if isinstance(link, Link):
                         distance_refresh_links.append(link)
                     else:
@@ -232,28 +278,163 @@ class TopologySyncMixin:
             self.links[key].to_remove = True
             removed_count += 1
 
-        links_to_add: list[Link] = []
-        links_to_update: list[Link] = []
-        links_to_remove: list[Link] = []
-        for link in self.links.values():
-            if getattr(link, "to_remove", False):
-                links_to_remove.append(link)
-                continue
-            if getattr(link, "to_add", False):
-                links_to_add.append(link)
-            elif getattr(link, "to_update", False):
-                links_to_update.append(link)
-
+        pending = _collect_pending_link_ops(self.links)
         self.initial_sync = True
         logging.info(
             f"Link sync complete: {num_links} links "
             f"(Errors: {error_count} | Added: {new_count} | Removed: {removed_count})"
         )
-        return {
-            "links_to_add": links_to_add,
-            "links_to_update": links_to_update,
-            "links_to_remove": links_to_remove,
-        }
+        return pending
+
+    def _index_live_satcom_links(
+        self,
+    ) -> tuple[dict[str, SatComLink], dict[frozenset[str], SatComLink]]:
+        """Build lookup maps by link_id.hex and link key for live sat_com links."""
+        by_id: dict[str, SatComLink] = {}
+        by_key: dict[frozenset[str], SatComLink] = {}
+        for sat_com_link in self.simulation_manager.get_all_links():
+            link_id = getattr(sat_com_link, "link_id", None)
+            if link_id is not None:
+                hex_id = getattr(link_id, "hex", None)
+                if hex_id:
+                    by_id[str(hex_id)] = sat_com_link
+            src = getattr(sat_com_link, "source", None)
+            dst = getattr(sat_com_link, "destination", None)
+            if src is not None and dst is not None:
+                try:
+                    by_key[self._build_link_key(src, dst)] = sat_com_link
+                except ValueError:
+                    continue
+        return by_id, by_key
+
+    def _sync_links_from_events(self, delta: TickDelta) -> dict[str, list[Link]]:
+        """Apply a coalesced :class:`TickDelta` from ``SatComEventBridge``.
+
+        Touches only links reported by the event bus, reusing event-provided
+        distance and elevation values and falling back to vectorized distance
+        refresh only when an event omits a valid distance.
+        """
+        if self.simulation_manager is None:
+            raise ValueError("Simulation manager is not set")
+
+        satcom_by_id: dict[str, SatComLink] | None = None
+        satcom_by_key: dict[frozenset[str], SatComLink] | None = None
+
+        def resolve_satcom_link(event: NormalizedLinkEvent) -> SatComLink | None:
+            nonlocal satcom_by_id, satcom_by_key
+            if satcom_by_id is None or satcom_by_key is None:
+                satcom_by_id, satcom_by_key = self._index_live_satcom_links()
+            if event.link_id and event.link_id in satcom_by_id:
+                return satcom_by_id[event.link_id]
+            return satcom_by_key.get(event.key)
+
+        error_count = 0
+        distance_refresh_links: list[Link] = []
+
+        for key, event in delta.removed.items():
+            link = self.links.get(key)
+            if link is not None:
+                link.to_remove = True
+                _apply_event_metadata(link, event)
+
+        for key, event in delta.created.items():
+            try:
+                sat_com_link = resolve_satcom_link(event)
+                if sat_com_link is None:
+                    logging.warning(
+                        "Skipping created event for absent sat_com link %s (%s)",
+                        key,
+                        event.link_id,
+                    )
+                    continue
+                existing = self.links.get(key)
+                if existing is None:
+                    link = self._create_link_from_satcom_link(sat_com_link)
+                    if self.initial_sync and link.is_active:
+                        link.to_add = True
+                    if event.distance_km is not None:
+                        link.update_distance_and_delay(
+                            event.distance_km * 1000.0,
+                            elevation_deg=event.elevation_deg,
+                        )
+                    _apply_event_metadata(link, event)
+                    self.links[key] = link
+                else:
+                    existing.satcom_object = sat_com_link
+                    new_active = getattr(
+                        sat_com_link,
+                        "is_active",
+                        not getattr(sat_com_link, "disabled", False),
+                    )
+                    if new_active:
+                        existing.to_remove = False
+                        existing.to_delete = False
+                        existing.to_add = True
+                    existing.is_active = new_active
+                    if event.distance_km is not None:
+                        existing.update_distance_and_delay(
+                            event.distance_km * 1000.0,
+                            elevation_deg=event.elevation_deg,
+                        )
+                    elif isinstance(existing, Link):
+                        distance_refresh_links.append(existing)
+                    else:
+                        existing.sync_distance_from_satcom_and_delay()
+                    _apply_event_metadata(existing, event)
+            except Exception as exc:
+                error_count += 1
+                logging.error("Error applying created link event %s: %s", key, exc)
+
+        for key, event in delta.updated.items():
+            try:
+                link = self.links.get(key)
+                if link is None:
+                    sat_com_link = resolve_satcom_link(event)
+                    if sat_com_link is None:
+                        continue
+                    link = self._create_link_from_satcom_link(sat_com_link)
+                    if self.initial_sync and link.is_active:
+                        link.to_add = True
+                    self.links[key] = link
+
+                sat_obj = getattr(link, "satcom_object", None)
+                new_active = not bool(event.temporary_unavailable)
+                if sat_obj is not None:
+                    new_active = new_active and bool(
+                        getattr(
+                            sat_obj,
+                            "is_active",
+                            not getattr(sat_obj, "disabled", False),
+                        )
+                    )
+                _apply_link_active_state(link, new_active)
+
+                if event.distance_km is not None:
+                    link.update_distance_and_delay(
+                        event.distance_km * 1000.0,
+                        elevation_deg=event.elevation_deg,
+                    )
+                elif isinstance(link, Link):
+                    distance_refresh_links.append(link)
+                else:
+                    link.sync_distance_from_satcom_and_delay()
+                _apply_event_metadata(link, event)
+            except Exception as exc:
+                error_count += 1
+                logging.error("Error applying updated link event %s: %s", key, exc)
+
+        error_count += self._refresh_link_distances(distance_refresh_links)
+
+        pending = _collect_pending_link_ops(self.links)
+        self.initial_sync = True
+        logging.info(
+            "Event-driven link sync complete: %d created, %d updated, %d removed (Errors: %d)",
+            len(delta.created),
+            len(delta.updated),
+            len(delta.removed),
+            error_count,
+        )
+        return pending
 
     def _refresh_link_distances(self, links: list[Link]) -> int:
         """Refresh link distances and delays in one vectorized batch.
@@ -371,7 +552,13 @@ class TopologySyncMixin:
                         self.current_time_step += 1
 
             self._sync_node_positions()
-            link_changes = self._sync_links()
+            event_bridge = getattr(self, "_event_bridge", None)
+            if isinstance(event_bridge, SatComEventBridge):
+                delta = event_bridge.drain()
+                self.last_tick_event_counts = dict(delta.counts)
+                link_changes = self._sync_links_from_events(delta)
+            else:
+                link_changes = self._sync_links()
             links_to_add = link_changes["links_to_add"]
             links_to_update = link_changes["links_to_update"]
             links_to_remove = link_changes["links_to_remove"]

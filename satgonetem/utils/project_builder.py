@@ -55,15 +55,31 @@ class DictConfigurationManager(BaseConfigurationManager):
 
     Args:
         dictionary: Simulation property dict matching the SimulationProperty schema.
+        event_bus: Optional sat_com_application EventBus to receive topology events.
+        event_factories: Optional EventFactories override for custom events.
     """
 
-    def __init__(self, dictionary: dict) -> None:
+    def __init__(
+        self,
+        dictionary: dict,
+        *,
+        event_bus: Any = None,
+        event_factories: Any = None,
+    ) -> None:
         simulation_property = SimulationProperty(**dictionary)
-        super().__init__(simulation_property)
+        super().__init__(
+            simulation_property,
+            event_bus=event_bus,
+            event_factories=event_factories,
+        )
 
 
 def create_and_load_simulation(
-    dict_configuration: dict[str, Any], project_name: str
+    dict_configuration: dict[str, Any],
+    project_name: str,
+    *,
+    event_bus: Any = None,
+    event_factories: Any = None,
 ) -> SimulationManager:
     """Create and load a simulation from a configuration dictionary.
 
@@ -71,12 +87,18 @@ def create_and_load_simulation(
         dict_configuration: Sat-com configuration dict matching the
             SimulationProperty schema.
         project_name: Name assigned to the simulation project.
+        event_bus: Optional sat_com_application EventBus wired before load.
+        event_factories: Optional EventFactories override for custom events.
 
     Returns:
         Initialised SimulationManager instance.
     """
     logging.info("Creating and loading simulation.")
-    manager = DictConfigurationManager(dictionary=dict_configuration)
+    manager = DictConfigurationManager(
+        dictionary=dict_configuration,
+        event_bus=event_bus,
+        event_factories=event_factories,
+    )
     simulation_manager = manager.load_simulation()
     return simulation_manager
 

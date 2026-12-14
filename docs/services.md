@@ -270,11 +270,26 @@ holding `_simulation_lock`:
    objects.
 2. **Sync positions** — copy satellite and ground-station positions from
    `satcom_object`.
-3. **Sync links** — one pass over `simulation_manager.get_all_links()`:
+3. **Sync links** — by default (`NetworkConfig.use_event_bus=False`), one pass
+   over `simulation_manager.get_all_links()`:
    - create missing `Link` wrappers;
    - refresh `satcom_object`, `is_active`, `to_add`/`to_remove`;
    - compute distances in a vectorised batch;
    - mark links missing from the simulation manager for removal.
+
+   When `NetworkConfig(use_event_bus=True)` is set (Spec 0015), `TopologyManager`
+   wires a `sat_com_application.event_bus.bus.EventBus` and
+   `SatComEventBridge` (`satgonetem/services/satcom_event_bridge.py`) before
+   loading the simulation. Each tick drains the coalesced `TickDelta` (created,
+   updated, removed ISL/GSL/UTL links), reuses event-supplied `distance_km` and
+   `elevation_deg`, updates optional `Link` telemetry fields (`elevation_deg`,
+   `estimated_duration_s`, `estimated_disconnection_time`,
+   `temporary_unavailable`, `recovery_time`), records `last_tick_event_counts`
+   (included as `link_events` in `MetricsCollector.sample()`), and notifies
+   observers registered via `add_topology_event_listener()`. `use_event_bus`
+   defaults to `False` because upstream `sat_com_topology` currently invokes
+   `asyncio.run()` per published event (~3x slower per tick than vectorized
+   polling on 140–204 links).
 4. **Delete stale links first** — HIL handovers reuse bridge/interface names,
    so the old link must be gone before the replacement is created.
 5. **Apply additions and updates** — through `bulk_link_operations()` (the

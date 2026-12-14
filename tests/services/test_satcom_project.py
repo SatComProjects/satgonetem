@@ -5,9 +5,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from sat_com_application.event_bus.bus import EventBus
 from sat_com_application.simulation_manager import SimulationManager
 from sat_com_application.time_managers import SimulationTimeManager
 
+from satgonetem.services.network_config import NetworkConfig
+from satgonetem.services.satcom_event_bridge import SatComEventBridge
 from satgonetem.services.satcom_project import load_simulation, require_tick_action
 from satgonetem.services.topology_satcom import TopologyManager
 
@@ -26,6 +29,51 @@ class TestLoadSimulation:
         assert [sat.satellite_name for sat in sim_manager.get_satellites()] == [
             sat.satellite_name for sat in topology.simulation_manager.get_satellites()
         ]
+
+    def test_loads_with_event_bus_and_publishes_initial_links(self, topology):
+        bus = EventBus()
+        bridge = SatComEventBridge(bus)
+
+        sim_manager = load_simulation(topology.simulation_property, event_bus=bus)
+
+        assert sim_manager.event_bus is bus
+        delta = bridge.drain()
+        assert len(delta.created) > 0
+
+
+class TestEventBusWiring:
+    def test_network_config_validates_use_event_bus(self):
+        cfg = NetworkConfig(use_event_bus=True)
+        assert cfg.use_event_bus is True
+        with pytest.raises(TypeError, match="use_event_bus"):
+            NetworkConfig(use_event_bus="yes")  # type: ignore[arg-type]
+
+    def test_from_satcom_wires_event_bus_when_enabled(self, topology):
+        mgr = TopologyManager.from_satcom(
+            topology.simulation_property,
+            NetworkConfig(use_event_bus=True),
+        )
+        assert mgr._event_bridge is not None
+        assert mgr.simulation_manager.event_bus is mgr._event_bridge.event_bus
+        # Initial load events are drained/cleared by init() so tick 1 starts clean.
+        assert mgr._event_bridge.drain().is_empty
+
+    def test_from_satcom_leaves_event_bus_disabled_when_false(self, topology):
+        mgr = TopologyManager.from_satcom(
+            topology.simulation_property,
+            NetworkConfig(use_event_bus=False),
+        )
+        assert mgr._event_bridge is None
+        assert mgr.simulation_manager.event_bus is None
+
+    def test_from_simulation_manager_attaches_bridge_when_enabled(self, topology):
+        sim_manager = load_simulation(topology.simulation_property)
+        assert sim_manager.event_bus is None
+        mgr = TopologyManager.from_simulation_manager(
+            sim_manager, NetworkConfig(use_event_bus=True)
+        )
+        assert mgr._event_bridge is not None
+        assert sim_manager.event_bus is mgr._event_bridge.event_bus
 
 
 class TestRequireTickAction:

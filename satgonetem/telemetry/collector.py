@@ -83,26 +83,28 @@ class MetricsCollector:
                 rx_value = int(getattr(link, "rx", 0) or 0)
             except (TypeError, ValueError):
                 rx_value = 0
-            links.append(
-                {
-                    "src": src,
-                    "dst": dst,
-                    "type": getattr(link, "type", ""),
-                    "active": bool(
-                        getattr(link, "is_active", True)
-                        and getattr(link, "admin_up", True)
-                    ),
-                    "admin_up": bool(getattr(link, "admin_up", True)),
-                    "delay_ms": int(getattr(link, "delay", 0) or 0),
-                    "capacity_kbps": int(
-                        getattr(link, "get_capacity", lambda: 0)() or 0
-                    ),
-                    "loss_percent": float(getattr(link, "loss", 0.0) or 0.0),
-                    "jitter_ms": int(getattr(link, "jitter", 0) or 0),
-                    "tx_bps": usage_value,
-                    "rx_bps": rx_value,
-                }
-            )
+            entry: dict[str, Any] = {
+                "src": src,
+                "dst": dst,
+                "type": getattr(link, "type", ""),
+                "active": bool(
+                    getattr(link, "is_active", True) and getattr(link, "admin_up", True)
+                ),
+                "admin_up": bool(getattr(link, "admin_up", True)),
+                "delay_ms": int(getattr(link, "delay", 0) or 0),
+                "capacity_kbps": int(getattr(link, "get_capacity", lambda: 0)() or 0),
+                "loss_percent": float(getattr(link, "loss", 0.0) or 0.0),
+                "jitter_ms": int(getattr(link, "jitter", 0) or 0),
+                "tx_bps": usage_value,
+                "rx_bps": rx_value,
+            }
+            elevation = getattr(link, "elevation_deg", None)
+            if elevation is not None:
+                entry["elevation_deg"] = float(elevation)
+            est_duration = getattr(link, "estimated_duration_s", None)
+            if est_duration is not None:
+                entry["estimated_duration_s"] = float(est_duration)
+            links.append(entry)
 
         error = None
         get_error = getattr(topology, "get_last_simulation_error", None)
@@ -126,6 +128,11 @@ class MetricsCollector:
             "links": links,
             "last_error": error,
         }
+        event_counts = getattr(topology, "last_tick_event_counts", None)
+        if isinstance(event_counts, dict) and event_counts:
+            sample["link_events"] = {
+                str(key): int(val) for key, val in event_counts.items()
+            }
         if flows is not None:
             sample["flows"] = flows
         return sample

@@ -3907,8 +3907,8 @@ wheels = [
 
 [[package]]
 name = "sat-com-topology"
-version = "5.0.4"
-source = { git = "https://github.com/SatComProjects/satComTopology.git?rev=e263872f70c9f101be0225a73a048118ff103fd7#e263872f70c9f101be0225a73a048118ff103fd7" }
+version = "5.0.5"
+source = { git = "https://github.com/SatComProjects/satComTopology.git?rev=2aaef29b604a1cc1d0a373e21557d2807ec2234a#2aaef29b604a1cc1d0a373e21557d2807ec2234a" }
 dependencies = [
     { name = "astropy", version = "6.1.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "astropy", version = "8.0.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
@@ -4010,7 +4010,7 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.9" },
     { name = "pyyaml", specifier = ">=6.0.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = "==0.17.6" },
-    { name = "sat-com-topology", git = "https://github.com/SatComProjects/satComTopology.git?rev=e263872f70c9f101be0225a73a048118ff103fd7" },
+    { name = "sat-com-topology", git = "https://github.com/SatComProjects/satComTopology.git?rev=2aaef29b604a1cc1d0a373e21557d2807ec2234a" },
     { name = "satgonetem", extras = ["tui"], marker = "extra == 'dev'" },
     { name = "sgp4", specifier = ">=2.23" },
     { name = "textual", marker = "extra == 'tui'", specifier = ">=8.2.8,<9" },
