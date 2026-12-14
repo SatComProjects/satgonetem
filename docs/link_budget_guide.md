@@ -209,7 +209,7 @@ topology.stop_gonetem()  # removes routing, stops containers, closes project
 
 - **`sspa_output_power_db` is in dBW**, not dBm (`10 dBW = 10 W = 40 dBm`).
 - **`LinkBudgetConfig` and `Antenna` are not persisted** by `to_file()`, so always re-apply Steps 2 and 3 after `TopologyManager.from_file()`.
-- **Both downlink and uplink default to 5G NR / NTN MCS** (3GPP TS 38.214: `"64qam"` DL with 14% overhead, `"64qam_dfts"` UL with 8% overhead) and realistic receiver noise temperatures (`rx_tsys_k_downlink=150 K` + rain sky noise, `rx_tsys_k_uplink=550 K`). You can switch to 256QAM (`nr_mcs_table_downlink="256qam"`, `nr_mcs_table_uplink="256qam"`), DVB-S2/S2X (`modcod_scheme="dvb-s2x"`), or Shannon (`modcod_scheme="shannon"`), or adjust margins (`implementation_margin_db`, `pointing_loss_db`). See [link_budget_modcod.md](link_budget_modcod.md).
+- **Both downlink and uplink default to 5G NR / NTN MCS** (3GPP TS 38.214: `"64qam"` DL with 14% overhead, `"64qam_dfts"` UL with 8% overhead) and realistic receiver noise temperatures (`rx_tsys_k_downlink=150 K` + rain sky noise, `rx_tsys_k_uplink=550 K`). You can switch to 256QAM (`nr_mcs_table_downlink="256qam"`, `nr_mcs_table_uplink="256qam"`), DVB-S2/S2X (`modcod_scheme="dvb-s2x"`), or Shannon (`modcod_scheme="shannon"`), or configure `min_elevation_deg`, `c_over_i_db`, `residual_doppler_hz`, and pluggable dynamic rain-fade models (`DynamicRainFadeModel`, `TracePropagationModel`). See [link_budget_modcod.md](link_budget_modcod.md) and [link_budget_physics.md](link_budget_physics.md).
 - **Keep `diameter > 0`** on ground-station antennas even if you also set `gain_db`, because ITU-R scintillation uses the dish diameter.
 
 ---

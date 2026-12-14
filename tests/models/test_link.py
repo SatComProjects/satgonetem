@@ -375,8 +375,11 @@ class TestLinkElevationAngle:
             default_capacity_kbps=500,
         )
 
+        # At 20 degrees of latitude separation and 550 km altitude the true
+        # WGS-84 geodetic elevation is ~3.268 degrees (the old spherical bug
+        # returned ~86.8).
         elevation = link._compute_elevation_angle(sat_node, gnd_node)
-        assert elevation == pytest.approx(3.1928435, abs=0.01)
+        assert elevation == pytest.approx(3.2683724, abs=0.01)
 
     def test_below_horizon_satellite_stays_negative(self, sat_node, gnd_node):
         sat_node.position = {

@@ -19,12 +19,19 @@ Implemented in `satgonetem/link_budget/nr_mcs.py` (`NrMcs`, `NrMcsEntry`) and `N
 
 ### How selection and throughput work
 
-1. Compute channel SNR from $C/N_0$ and occupied bandwidth $B$:
-   $$\text{SNR}_{\text{eff}} = \left(\frac{C}{N_0} - 10\log_{10}(B)\right) - M_{\text{impl}}$$
-   where $M_{\text{impl}}$ is `implementation_margin_db` (dB).
-2. Select the entry with the highest spectral efficiency $\eta_{\text{MCS}}$ in the chosen 3GPP TS 38.214 table whose AWGN 10%-BLER threshold satisfies $\text{SNR}_{\text{thr}} \le \text{SNR}_{\text{eff}}$. If none qualify, the link is marked **physically unclosable** (`0 kbps`, `loss = 100%` in GoNetEm).
-3. Compute throughput using the OFDM usable-resource fraction $(1 - \text{OH})$ (3GPP TS 38.306):
-   $$C = B \cdot (1 - \text{OH}) \cdot \eta_{\text{MCS}}$$
+1. Compute channel SNR from `C/N0` and occupied bandwidth `B`:
+
+$$
+\mathrm{SNR}_{\mathrm{eff}} = \left(\frac{C}{N_0} - 10\log_{10}(B)\right) - M_{\mathrm{impl}}
+$$
+
+   where `M_impl` is `implementation_margin_db` (dB).
+2. Select the entry with the highest spectral efficiency in the chosen 3GPP TS 38.214 table whose AWGN 10%-BLER threshold satisfies `SNR_thr <= SNR_eff`. If none qualify, the link is marked **physically unclosable** (`0 kbps`, `loss = 100%` in GoNetEm).
+3. Compute throughput using the OFDM usable-resource fraction `(1 - OH)` (3GPP TS 38.306):
+
+$$
+C = B \cdot (1 - \mathrm{OH}) \cdot \eta_{\mathrm{MCS}}
+$$
 
 Typical 3GPP TS 38.306 overhead values (`OH`):
 - **FR1:** `0.14` (downlink default), `0.08` (uplink default)
@@ -123,15 +130,26 @@ Implemented in `satgonetem/link_budget/modcod.py` (`ModCod`) and `ModCodCapacity
 
 ### How selection and throughput work
 
-1. Compute the single-carrier symbol rate from occupied bandwidth $B$ and RRC roll-off factor $\alpha \in [0, 1]$:
-   $$R_s = \frac{B}{1 + \alpha}$$
+1. Compute the single-carrier symbol rate from occupied bandwidth `B` and RRC roll-off factor `α` in `[0, 1]`:
+
+$$
+R_s = \frac{B}{1 + \alpha}
+$$
+
 2. Compute the link metric:
-   $$\text{metric}_{\text{dB}} = \frac{C}{N_0} - 10\log_{10}(R_s) - M_{\text{impl}}$$
+
+$$
+\mathrm{metric}_{\mathrm{dB}} = \frac{C}{N_0} - 10\log_{10}(R_s) - M_{\mathrm{impl}}
+$$
+
 3. Select the highest-SE `ModCod` qualifying against either:
-   - **`csat_n0_rs`** (`use_linear_es_n0=False`, default): non-linear hard-limiter channel threshold $C_{\text{sat}}/(N_0 R_s)$ (includes HPA output back-off), or
-   - **`es_n0_db`** (`use_linear_es_n0=True`): linear AWGN $E_s/N_0$ threshold (use when `sspa_output_power_db` is already backed off).
+   - **`csat_n0_rs`** (`use_linear_es_n0=False`, default): non-linear hard-limiter channel threshold `C_sat/(N0 * Rs)` (includes HPA output back-off), or
+   - **`es_n0_db`** (`use_linear_es_n0=True`): linear AWGN `Es/N0` threshold (use when `sspa_output_power_db` is already backed off).
 4. Compute throughput:
-   $$C = R_s \cdot \eta_{\text{MODCOD}}$$
+
+$$
+C = R_s \cdot \eta_{\mathrm{MODCOD}}
+$$
 
 ### Coverage
 

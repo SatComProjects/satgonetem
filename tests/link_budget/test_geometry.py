@@ -4,7 +4,12 @@ import math
 
 import pytest
 
-from satgonetem.link_budget.geometry import get_elevation_angle, latlonelev_to_xyz
+from satgonetem.link_budget.geometry import (
+    WGS84_B_KM,
+    compute_off_axis_angle_deg,
+    get_elevation_angle,
+    latlonelev_to_xyz,
+)
 
 
 class TestLatlonelevToXyz:
@@ -14,11 +19,11 @@ class TestLatlonelevToXyz:
         assert y == pytest.approx(0.0, abs=1e-9)
         assert z == pytest.approx(0.0, abs=1e-9)
 
-    def test_north_pole(self):
+    def test_north_pole_uses_wgs84_semi_minor_axis(self):
         x, y, z = latlonelev_to_xyz(90.0, 0.0, 0.0)
         assert x == pytest.approx(0.0, abs=1e-9)
         assert y == pytest.approx(0.0, abs=1e-9)
-        assert z == pytest.approx(6378.137)
+        assert z == pytest.approx(WGS84_B_KM, abs=1e-6)
 
     def test_with_altitude(self):
         x, y, z = latlonelev_to_xyz(0.0, 0.0, 100.0)
@@ -95,3 +100,28 @@ class TestGetElevationAngle:
             gnd_coordinates=(0.0, 0.0, 5.0),
         )
         assert angle == pytest.approx(-90.0, abs=1e-6)
+
+    def test_mid_latitude_overhead_is_90_deg_on_wgs84(self):
+        angle = get_elevation_angle(
+            sat_coordinates=(45.0, 2.0, 550.0),
+            gnd_coordinates=(45.0, 2.0, 0.1),
+        )
+        assert angle == pytest.approx(90.0, abs=1e-6)
+
+
+class TestComputeOffAxisAngle:
+    def test_collinear_target_and_interferer_gives_zero(self):
+        angle = compute_off_axis_angle_deg(
+            observer_coordinates=(45.0, 2.0, 0.0),
+            target_coordinates=(45.0, 2.0, 550.0),
+            interferer_coordinates=(45.0, 2.0, 1200.0),
+        )
+        assert angle == pytest.approx(0.0, abs=1e-6)
+
+    def test_separated_interferer_gives_positive_angle(self):
+        angle = compute_off_axis_angle_deg(
+            observer_coordinates=(0.0, 0.0, 0.0),
+            target_coordinates=(0.0, 0.0, 550.0),
+            interferer_coordinates=(0.0, 10.0, 550.0),
+        )
+        assert 10.0 < angle < 90.0

@@ -257,3 +257,46 @@ class TestLinkBudgetServiceComputeOneWay:
         cap_zero = service.compute_one_way(self._valid_inputs(pointing_loss_db=0.0))
         cap_loss = service.compute_one_way(self._valid_inputs(pointing_loss_db=3.0))
         assert cap_loss < cap_zero
+
+    def test_below_min_elevation_mask_marks_unclosable(self):
+        service = LinkBudgetService()
+        cap = service.compute_one_way(
+            self._valid_inputs(elevation_angle=3.0, min_elevation_deg=5.0)
+        )
+        assert cap == 0
+        assert service.last_link_unclosable is True
+
+    @patch("satgonetem.link_budget.service.calculate_atmospheric_attenuation_dB")
+    @patch("satgonetem.link_budget.service.calculate_free_space_loss_db")
+    def test_c_over_i_and_doppler_ici_reduce_capacity(self, mock_fsl, mock_atm):
+        mock_fsl.return_value = 180.0
+        mock_atm.return_value = (1.0, 0.5, 0.2, 0.2, 0.1)
+
+        service = LinkBudgetService(capacity_strategy=ShannonCapacityStrategy())
+        cap_clean = service.compute_one_way(self._valid_inputs())
+        cap_int = service.compute_one_way(self._valid_inputs(c_over_i_db=10.0))
+        cap_doppler = service.compute_one_way(
+            self._valid_inputs(
+                residual_doppler_hz=3000.0, subcarrier_spacing_hz=30_000.0
+            )
+        )
+        assert cap_int < cap_clean
+        assert cap_doppler < cap_clean
+
+    def test_custom_propagation_model_bypasses_itur(self):
+        from satgonetem.link_budget.propagation import TracePropagationModel
+
+        service = LinkBudgetService(capacity_strategy=ShannonCapacityStrategy())
+        cap_clear = service.compute_one_way(
+            self._valid_inputs(
+                propagation_model=TracePropagationModel([0.5, 12.0]),
+                time_step=0,
+            )
+        )
+        cap_storm = service.compute_one_way(
+            self._valid_inputs(
+                propagation_model=TracePropagationModel([0.5, 12.0]),
+                time_step=1,
+            )
+        )
+        assert cap_clear > cap_storm > 0
