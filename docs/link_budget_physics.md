@@ -42,7 +42,7 @@ $$
 The slant vector from ground station to satellite is projected onto the ground station's local geodetic Up unit vector to obtain the true geodetic elevation angle:
 
 $$
-\varepsilon = \operatorname{atan2}\!\left(\vec{\Delta}\cdot\hat{u},\; \left\|\vec{\Delta} - (\vec{\Delta}\cdot\hat{u})\hat{u}\right\|\right)
+\varepsilon = \mathrm{atan2}\!\left(\vec{\Delta}\cdot\hat{u},\; \left\|\vec{\Delta} - (\vec{\Delta}\cdot\hat{u})\hat{u}\right\|\right)
 $$
 
 ### Minimum Elevation Mask
