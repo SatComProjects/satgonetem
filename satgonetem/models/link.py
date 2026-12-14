@@ -1,5 +1,6 @@
 import logging
 import math
+from typing import Any
 
 from sat_com_model.models import Link as SatComLink
 
@@ -120,6 +121,13 @@ class Link:
         # SatComTopology object
         self.satcom_object: SatComLink | None = None
 
+        # Optional telemetry metadata populated from sat_com_topology events
+        self.elevation_deg: float | None = None
+        self.estimated_duration_s: float | None = None
+        self.estimated_disconnection_time: Any = None
+        self.temporary_unavailable: bool = False
+        self.recovery_time: Any = None
+
         # Network usage
         self.rx = 0
         self.tx = 0
@@ -128,22 +136,28 @@ class Link:
 
     # ------------------------------------------------------------------
 
-    def update_link_capacities(self) -> None:
+    def update_link_capacities(self, *, elevation_deg: float | None = None) -> None:
         """A method that updates the link capacities based on the link budget if enabled."""
         if self.use_budget and self.type == "GroundStationLink":
-            self._compute_budget_capacity()
+            if elevation_deg is not None:
+                self._compute_budget_capacity(elevation_deg=elevation_deg)
+            else:
+                self._compute_budget_capacity()
         else:
             self.peer1_capacity = self.default_capacity_kbps
             self.peer2_capacity = self.default_capacity_kbps
 
-    def refresh_link_capacities(self) -> bool:
+    def refresh_link_capacities(self, *, elevation_deg: float | None = None) -> bool:
         """Recompute capacities and mark the link for update if they changed.
 
         Returns:
             True if either peer capacity changed.
         """
         before = (self.peer1_capacity, self.peer2_capacity)
-        self.update_link_capacities()
+        if elevation_deg is not None:
+            self.update_link_capacities(elevation_deg=elevation_deg)
+        else:
+            self.update_link_capacities()
         changed = (self.peer1_capacity, self.peer2_capacity) != before
         if changed:
             self.to_update = True
@@ -192,7 +206,7 @@ class Link:
             ),
         )
 
-    def _compute_budget_capacity(self) -> None:
+    def _compute_budget_capacity(self, *, elevation_deg: float | None = None) -> None:
         """Compute capacity for a *GroundStationLink* using the link budget.
 
         Downlink (SAT -> GS) is computed with a ModCodCapacityStrategy and
@@ -216,7 +230,11 @@ class Link:
             return
 
         try:
-            elevation = self._compute_elevation_angle(sat, gs)
+            elevation = (
+                float(elevation_deg)
+                if elevation_deg is not None
+                else self._compute_elevation_angle(sat, gs)
+            )
             gs_lat = float(gs.position["latitude"])
             gs_lon = float(gs.position["longitude"])
         except (KeyError, TypeError, ValueError) as exc:
@@ -388,11 +406,16 @@ class Link:
 
     # Sync helpers
 
-    def update_distance_and_delay(self, new_distance: float) -> None:
+    def update_distance_and_delay(
+        self, new_distance: float, *, elevation_deg: float | None = None
+    ) -> None:
         """Update distance and delay from an already-computed distance.
 
         Args:
             new_distance: New link distance in metres.
+            elevation_deg: Optional pre-computed elevation angle in degrees
+                (for example from a sat_com_topology event). When provided,
+                reused by link-budget capacity computation.
         """
         new_delay = int((new_distance / 299_792_458) * 1000)  # ms, speed of light
 
@@ -400,12 +423,21 @@ class Link:
         # change; consumers such as routing and diagnostics need the precise
         # value, not a value quantised to the millisecond delay bucket.
         distance_changed = new_distance != self.distance
+        elevation_changed = (
+            elevation_deg is not None and elevation_deg != self.elevation_deg
+        )
         self.distance = new_distance
+        if elevation_deg is not None:
+            self.elevation_deg = float(elevation_deg)
         if new_delay != self.delay:
             self.delay = new_delay
             self.to_update = True
-        if distance_changed and self.use_budget and self.type == "GroundStationLink":
-            self.refresh_link_capacities()
+        if (
+            (distance_changed or elevation_changed)
+            and self.use_budget
+            and self.type == "GroundStationLink"
+        ):
+            self.refresh_link_capacities(elevation_deg=elevation_deg)
 
     def sync_distance_from_satcom_and_delay(self) -> None:
         """

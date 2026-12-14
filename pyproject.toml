@@ -42,7 +42,7 @@ dependencies = [
     "astropy>=6.1.7",
     "pyroute2>=0.7.0",
     "yaspin>=3.0.0",
-    "sat_com_topology @ git+https://github.com/SatComProjects/satComTopology.git@e263872f70c9f101be0225a73a048118ff103fd7",
+    "sat_com_topology @ git+https://github.com/SatComProjects/satComTopology.git@2aaef29b604a1cc1d0a373e21557d2807ec2234a",
     "igraph>=1.0.0",
     "itur>=0.4.0",
 ]

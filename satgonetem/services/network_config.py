@@ -89,6 +89,7 @@ class NetworkConfig:
     network_launcher: str = "GONETEM"
     gonetem_server: str = "localhost:10110"
     use_budget: bool = False
+    use_event_bus: bool = False
 
     # Data-plane IPv4 addressing.  The defaults tile 10.0.0.0/8:
     # ground stations /10, user terminals /10, satellites /9.
@@ -205,6 +206,10 @@ class NetworkConfig:
         if not isinstance(self.ipv6_enabled, bool):
             raise TypeError(
                 f"NetworkConfig.ipv6_enabled must be a bool, got {self.ipv6_enabled!r}"
+            )
+        if not isinstance(self.use_event_bus, bool):
+            raise TypeError(
+                f"NetworkConfig.use_event_bus must be a bool, got {self.use_event_bus!r}"
             )
 
         # Constructing the IPv4 plan validates address families, pool/prefix

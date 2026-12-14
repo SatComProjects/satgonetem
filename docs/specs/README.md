@@ -24,6 +24,7 @@ recorded in [../adr/](../adr/).
 | [0012 — Live integration test tier](0012-live-integration-tier.md) | 9 | Implemented |
 | [0013 — Decompose the four largest classes](0013-god-class-decomposition.md) | 9 | Implemented |
 | [0014 — Experiment terminal console](0014-experiment-tui.md) | 10 | Implemented |
+| [0015 — SatComTopology event bus integration](0015-satcom-event-bus.md) | 11 | Implemented |
 
 Dated amendment sections are normative. They extend an implemented spec without
 rewriting its original implementation record.

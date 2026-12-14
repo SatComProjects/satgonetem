@@ -93,6 +93,28 @@ def test_sample_records_last_error():
     assert sample["last_error"] == "tick failed"
 
 
+def test_sample_includes_link_events_and_optional_link_metadata():
+    topology, link = _topology()
+    topology.last_tick_event_counts = {"created": 2, "updated": 5, "removed": 1}
+    link.elevation_deg = 37.5
+    link.estimated_duration_s = 240.0
+
+    sample = MetricsCollector(topology).sample()
+    assert sample["link_events"] == {"created": 2, "updated": 5, "removed": 1}
+    assert sample["links"][0]["elevation_deg"] == pytest.approx(37.5)
+    assert sample["links"][0]["estimated_duration_s"] == pytest.approx(240.0)
+
+
+def test_sample_omits_link_events_when_absent_or_empty():
+    topology, _ = _topology()
+    sample = MetricsCollector(topology).sample()
+    assert "link_events" not in sample
+
+    topology.last_tick_event_counts = {}
+    sample2 = MetricsCollector(topology).sample()
+    assert "link_events" not in sample2
+
+
 def test_sample_snapshots_links_against_concurrent_mutation():
     topology, link = _topology()
 
