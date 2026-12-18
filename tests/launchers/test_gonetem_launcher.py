@@ -1,5 +1,6 @@
 """Tests for GoNetEmLauncher project-scoped container cleanup."""
 
+import logging
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -119,12 +120,20 @@ def test_force_close_reports_true_when_there_is_nothing_to_clean(launcher):
     connection.close.assert_called_once()
 
 
-def test_force_close_rejects_partial_stream(launcher):
-    request = launcher._request
-    launcher._client.ProjectClose.return_value = [netem_pb2.ProjectCloseMsg(total=2)]
-    assert not launcher.force_close_project()
-    assert launcher._request is request
-    launcher._client.ServerCleanContainers.assert_not_called()
+def test_force_close_accepts_incomplete_progress_on_clean_stream(launcher, caplog):
+    client, channel, request = launcher._client, launcher._channel, launcher._request
+    client.ProjectClose.return_value = [netem_pb2.ProjectCloseMsg(total=2)]
+
+    with caplog.at_level(logging.WARNING):
+        assert launcher.force_close_project()
+
+    assert "ProjectClose progress incomplete: reported 0 of 2 node(s)" in caplog.text
+    assert launcher._client is launcher._channel is launcher._request is None
+    client.ProjectClose.assert_called_once_with(
+        request, timeout=FORCE_CLOSE_TIMEOUT_SECONDS
+    )
+    client.ServerCleanContainers.assert_not_called()
+    channel.close.assert_called_once()
 
 
 def test_start_containers_raises_runtime_error_when_server_unreachable(launcher):
