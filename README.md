@@ -112,7 +112,7 @@ pip install -e ".[dev]"
 
 The `GoNetEmLauncher` backend delegates network operations to a running `gonetem-server` daemon via gRPC. SatGoNetEm is developed against the [SatComProjects fork of GoNetEm](https://github.com/SatComProjects/gonetem).
 
-From a SatGoNetem source checkout, initialize the pinned GoNetEm submodule
+From a SatGoNetem source checkout, initialize the pinned [GoNetEm v1.1.0](https://github.com/SatComProjects/gonetem/releases/tag/v1.1.0) submodule
 and install it:
 
 ```bash
