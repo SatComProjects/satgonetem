@@ -311,7 +311,7 @@ def test_close_project_counts_batched_node_close_totals():
     launcher.close_project()
 
 
-def test_close_project_rejects_partial_node_close():
+def test_close_project_accepts_incomplete_progress_on_clean_stream(caplog):
     launcher = _new_launcher()
     launcher._client = MagicMock()
     launcher._request = netem_pb2.ProjectRequest(id="prj-1")
@@ -319,10 +319,22 @@ def test_close_project_rejects_partial_node_close():
         netem_pb2.ProjectCloseMsg(code=netem_pb2.ProjectCloseMsg.NODE_COUNT, total=2),
         netem_pb2.ProjectCloseMsg(code=netem_pb2.ProjectCloseMsg.NODE_CLOSE),
     ]
-    launcher._channel = MagicMock()
+    channel = launcher._channel = MagicMock()
+    events = []
 
-    with pytest.raises(RuntimeError, match="incomplete"):
-        launcher.close_project()
+    with caplog.at_level(logging.WARNING):
+        launcher.close_project(progress_cb=lambda *event: events.append(event))
+
+    assert events == [
+        ("CLOSE_NODE_COUNT", 0, 2),
+        ("CLOSE_NODE_CLOSE", 1, 2),
+        ("CLOSE_COMPLETED", 1, 2),
+    ]
+    assert "ProjectClose progress incomplete: reported 1 of 2 node(s)" in caplog.text
+    channel.close.assert_called_once()
+    assert launcher._client is None
+    assert launcher._channel is None
+    assert launcher._request is None
 
 
 def test_close_project_reports_error_and_completion_then_reraises(caplog):
