@@ -76,6 +76,11 @@ SatGoNetem bridges orbital mechanics and Linux network emulation. It computes sa
 - For local HIL wiring only, install `satgonetem[hil]` on the Docker host.
   The optional OVS controller bridge also requires the local Docker CLI.
 - Python >= 3.10
+- On Python 3.11 and newer, building Pillow requires a C compiler and
+  development headers for Python, JPEG and zlib. We pin the upstream
+  [ImageMath fix](https://github.com/python-pillow/Pillow/pull/10641)
+  until a patched release is available. Python 3.10 still uses an affected
+  release. SatGoNetem does not use ImageMath.
 
 ## Installation
 
