@@ -10,6 +10,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from satgonetem.traffic import iperf3_ports
+from satgonetem.traffic.flow import resolve_loopback_ip
 from satgonetem.traffic.iperf3_config import Iperf3Config
 from satgonetem.traffic.iperf3_io import (
     _extract_iperf3_json,
@@ -150,8 +151,8 @@ def run_iperf3_flow(
     client_json = f"/tmp/iperf3_cli_{source.name}_{destination.name}_{run_id}.json"
     server_json = f"/tmp/iperf3_srv_{source.name}_{destination.name}_{run_id}.json"
 
-    dst_ip = destination.loopback.ipv4
-    src_ip = source.loopback.ipv4
+    dst_ip = resolve_loopback_ip(destination, config.ip_version)
+    src_ip = resolve_loopback_ip(source, config.ip_version)
 
     # Reserve an exclusive port for this run; config.port is not modified.
     port = iperf3_ports._allocate_port()

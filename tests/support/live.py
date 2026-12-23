@@ -1,19 +1,17 @@
 """Shared helpers for the live integration tier.
 
 These helpers are imported only by ``tests/integration``. They connect to the
-real Docker daemon and GoNetEm server, so they must never be used by the
+real GoNetEm server, so they must never be used by the
 default unit suite.
 """
 
 from __future__ import annotations
 
-import shutil
 import time
 import uuid
 from dataclasses import dataclass
 from typing import Any
 
-import docker
 import grpc
 import pytest
 from google.protobuf import empty_pb2
@@ -25,13 +23,6 @@ from satgonetem.traffic import PingFlow, PingResults, PingStatus
 #: Default GoNetEm gRPC endpoint, matching ``NetworkConfig.gonetem_server``.
 GONETEM_SERVER = "localhost:10110"
 
-#: Images required by the live tier (satellite, ground station, root netns).
-REQUIRED_IMAGES = (
-    "jariassuarez/sgnt:satellite",
-    "jariassuarez/sgnt:ground-station",
-    "alpine:3.20",
-)
-
 _WAIT_POLL_SECONDS = 0.1
 
 
@@ -39,10 +30,8 @@ _WAIT_POLL_SECONDS = 0.1
 class LiveEnvironment:
     """Verified live dependencies shared by the integration session."""
 
-    docker: docker.DockerClient
     server_address: str
     server_version: str
-    required_images: tuple[str, ...]
     doctor_checks: tuple[DoctorCheck, ...]
 
 
@@ -74,13 +63,6 @@ def require_live_environment() -> LiveEnvironment:
             if not check.ok
         )
 
-    docker_client: docker.DockerClient | None = None
-    try:
-        docker_client = docker.from_env(timeout=5)
-        docker_client.ping()
-    except Exception as exc:  # noqa: BLE001 - report prerequisite failure
-        failures.append(f"Docker daemon ping failed: {exc}")
-
     version = ""
     try:
         channel = grpc.insecure_channel(GONETEM_SERVER)
@@ -102,32 +84,10 @@ def require_live_environment() -> LiveEnvironment:
                 f"{response.status.code}: {response.status.error}"
             )
 
-    if docker_client is not None:
-        for image in REQUIRED_IMAGES:
-            try:
-                docker_client.images.get(image)
-            except Exception as exc:  # noqa: BLE001 - report prerequisite failure
-                failures.append(f"required Docker image {image!r} is missing: {exc}")
-    else:
-        failures.append(
-            "required Docker images could not be verified without Docker: "
-            + ", ".join(REQUIRED_IMAGES)
-        )
-
-    for binary in ("ip", "tc"):
-        if shutil.which(binary) is None:
-            failures.append(f"required host binary {binary!r} is not on PATH")
-
     if failures:
-        if docker_client is not None:
-            docker_client.close()
         report = "\n".join(f"  - {failure}" for failure in failures)
         remediation_lines = [
-            "  - Start Docker and make this user able to access the socket "
-            "(usually membership in the 'docker' group).",
-            f"  - Start a GoNetEm 0.9.x server listening on {GONETEM_SERVER}.",
-            *(f"  - docker pull {image}" for image in REQUIRED_IMAGES),
-            "  - Install iproute2 so 'ip' and 'tc' are on PATH.",
+            f"  - Start GoNetEm at {GONETEM_SERVER} with the node images available.",
             "  - Re-run: uv run --frozen --extra dev pytest tests/integration "
             '-q -m "integration and not root and not slow"',
         ]
@@ -138,34 +98,11 @@ def require_live_environment() -> LiveEnvironment:
             pytrace=False,
         )
 
-    assert docker_client is not None
     return LiveEnvironment(
-        docker=docker_client,
         server_address=GONETEM_SERVER,
         server_version=version,
-        required_images=REQUIRED_IMAGES,
         doctor_checks=checks,
     )
-
-
-def project_containers(
-    docker_client: docker.DockerClient, project_id: str
-) -> list[str]:
-    """Return containers named with the exact GoNetEm prefix for *project_id*.
-
-    GoNetEm names containers ``ntm{project_id}.{node}``. A bare ``ntm`` match
-    would return containers from every project on the host, so assertions and
-    cleanup must use this exact prefix.
-    """
-    if not project_id:
-        raise ValueError("project_id must not be empty")
-    prefix = f"ntm{project_id}"
-    names = [
-        container.name
-        for container in docker_client.containers.list(all=True)
-        if container.name == prefix or container.name.startswith(prefix + ".")
-    ]
-    return sorted(names)
 
 
 def wait_for_flow(flow: PingFlow, timeout: float) -> PingResults:
@@ -233,15 +170,10 @@ def assert_ping(
 
 def teardown_live_topology(
     topology: Any,
-    docker_client: docker.DockerClient,
+    server_address: str,
     project_id: str | None,
 ) -> None:
-    """Stop a live topology and verify no project-prefix containers remain.
-
-    A graceful stop is attempted first, then ``force_stop_gonetem()`` when it
-    fails. Regardless of the stop path, the exact ``ntm{project_id}`` prefix is
-    swept and every cleanup failure is collected and raised, never swallowed.
-    """
+    """Stop a live topology and check the server project registry."""
     errors: list[str] = []
 
     try:
@@ -254,35 +186,16 @@ def teardown_live_topology(
             errors.append(f"force_stop_gonetem failed: {force_exc!r}")
 
     if not project_id:
-        errors.append(
-            "no GoNetEm project id was recorded; cannot verify project-prefix "
-            "container cleanup"
-        )
+        errors.append("missing project ID for teardown verification")
     else:
-        try:
-            leftovers = project_containers(docker_client, project_id)
-        except Exception as exc:  # noqa: BLE001 - report Docker failure
-            errors.append(f"could not list project containers: {exc!r}")
-        else:
-            if leftovers:
-                errors.append(
-                    "teardown left project container(s): " + ", ".join(leftovers)
-                )
-                for name in leftovers:
-                    try:
-                        docker_client.containers.get(name).remove(force=True)
-                    except Exception as exc:  # noqa: BLE001 - collect every failure
-                        errors.append(f"could not remove container {name}: {exc!r}")
-                try:
-                    remaining = project_containers(docker_client, project_id)
-                except Exception as exc:  # noqa: BLE001 - report Docker failure
-                    errors.append(f"could not re-list project containers: {exc!r}")
-                else:
-                    if remaining:
-                        errors.append(
-                            "project container(s) survived forced removal: "
-                            + ", ".join(remaining)
-                        )
+        with grpc.insecure_channel(server_address) as channel:
+            response = netem_pb2_grpc.NetemStub(channel).ProjectGetMany(
+                empty_pb2.Empty(), timeout=5
+            )
+        if response.status.code != netem_pb2.StatusCode.OK:
+            errors.append(f"ProjectGetMany failed: {response.status.error}")
+        elif any(project.id == project_id for project in response.projects):
+            errors.append(f"project {project_id} survived teardown")
 
     if errors:
         raise RuntimeError(

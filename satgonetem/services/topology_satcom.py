@@ -47,7 +47,16 @@ from satgonetem.services.network_config import (
     NetworkConfig as NetworkConfig,
 )
 from satgonetem.services.network_config import apply_config, config_from_instance
-from satgonetem.services.satcom_project import load_simulation, require_tick_action
+from satgonetem.services.satcom_event_bridge import (
+    EventListener,
+    SatComEventBridge,
+)
+from satgonetem.services.satcom_project import (
+    attach_event_bridge,
+    create_event_bridge,
+    load_simulation,
+    require_tick_action,
+)
 from satgonetem.services.topology_graph import (
     build_current_graph,
     compute_ground_stations_hash,
@@ -147,10 +156,18 @@ class TopologyManager(
         Returns:
             An initialised TopologyManager backed by the project's SimulationManager.
         """
-        sim_manager = load_simulation(simulation_property)
         if network_config is None:
             network_config = NetworkConfig()
-        instance = cls(simulation_manager=sim_manager, network_config=network_config)
+        event_bus = None
+        event_bridge = None
+        if network_config.use_event_bus:
+            event_bus, event_bridge = create_event_bridge()
+        sim_manager = load_simulation(simulation_property, event_bus=event_bus)
+        instance = cls(
+            simulation_manager=sim_manager,
+            network_config=network_config,
+            event_bridge=event_bridge,
+        )
         instance.simulation_property = simulation_property
         return instance
 
@@ -288,6 +305,8 @@ class TopologyManager(
         self,
         simulation_manager: SimulationManager,
         network_config: NetworkConfig | None = None,
+        *,
+        event_bridge: SatComEventBridge | None = None,
     ):
         start_time = time.time()
         logging.info(
@@ -297,6 +316,12 @@ class TopologyManager(
         self.simulation_property: SimulationProperty | None = None
         self._setup_update_actions()
         self._apply_network_config(network_config or NetworkConfig())
+        self._event_bridge: SatComEventBridge | None = attach_event_bridge(
+            self.simulation_manager,
+            use_event_bus=bool(getattr(self, "use_event_bus", False)),
+            existing_bridge=event_bridge,
+        )
+        self.last_tick_event_counts: dict[str, int] = {}
         self.nx_adapter = NetworkXAdapter(self.simulation_manager)
 
         self.satellites: dict[int, Satellite] = {}
@@ -561,6 +586,20 @@ class TopologyManager(
         """Return the list of links."""
         return list(self.links.values())
 
+    def add_topology_event_listener(self, callback: EventListener) -> None:
+        """Subscribe a read-only callback to normalized sat_com link events."""
+        if self._event_bridge is None:
+            raise RuntimeError(
+                "Event bus is not enabled on this TopologyManager; "
+                "construct with NetworkConfig(use_event_bus=True)"
+            )
+        self._event_bridge.add_listener(callback)
+
+    def remove_topology_event_listener(self, callback: EventListener) -> None:
+        """Remove a previously registered topology event listener."""
+        if self._event_bridge is not None:
+            self._event_bridge.remove_listener(callback)
+
     @staticmethod
     def apply_satcom_fix() -> None:
         from satgonetem.utils.satcom_fix import apply_satcom_fix
@@ -593,6 +632,7 @@ class TopologyManager(
         max_workers: int = 128,
         max_pairs: int | None = 10_000,
         config: Any = None,
+        ip_version: int = 4,
     ) -> Any:
         """Ping every ordered pair and return a typed matrix.
 
@@ -607,6 +647,8 @@ class TopologyManager(
                 ``None`` to disable the bound.
             config: Optional ``PingConfig``; the connectivity helper supplies
                 a fast ten-ping default when omitted.
+            ip_version: IP address family (``4`` or ``6``) used when *config*
+                is omitted.
 
         Returns:
             A :class:`satgonetem.connectivity.ConnectivityMatrix`.
@@ -644,6 +686,7 @@ class TopologyManager(
         return build_connectivity_matrix(
             unique_nodes,
             config=config,
+            ip_version=ip_version,
             max_workers=max_workers,
         )
 

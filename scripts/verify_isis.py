@@ -7,7 +7,7 @@ Segment Routing MPLS labels, and IPv4 routes, then verifies ICMP reachability.
 
 Examples:
     .venv/bin/python scripts/verify_isis.py
-    .venv/bin/python scripts/verify_isis.py --transport docker
+    .venv/bin/python scripts/verify_isis.py --transport grpc
 """
 
 from __future__ import annotations

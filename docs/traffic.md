@@ -46,6 +46,7 @@ config = PingConfig(
     timeout_sec=0.5,   # per-reply wait time in seconds (-W)
     interval_sec=0.2,  # interval between packets in seconds (-i)
     packet_size=56,    # payload size in bytes (-s)
+    ip_version=4,      # 4 (IPv4, default) or 6 (IPv6, passes -6 and uses loopback.ipv6)
 )
 ```
 
@@ -108,7 +109,7 @@ config = Iperf3Config(
     bidir=False,
     tos=None,
     ttl=None,
-    ipv6=False,
+    ip_version=4,             # 4 (IPv4, default) or 6 (IPv6, passes -6 and uses loopback.ipv6)
     omit=0,
     affinity=None,
 )

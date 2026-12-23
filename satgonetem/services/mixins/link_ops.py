@@ -507,9 +507,9 @@ class LinkOpsMixin:
             )
         else:
             failures.discard(key)
-            delay = max(int(link.delay), 1)
+            delay = link.delay
             logging.debug(
-                "Updated link %s -- %s with delay %d ms",
+                "Updated link %s -- %s with delay %.6f ms",
                 link.source.name,
                 link.target.name,
                 delay,
@@ -559,9 +559,9 @@ class LinkOpsMixin:
             return time.perf_counter() - start
         failures.discard(key)
         applied.add(key)
-        delay = max(int(link.delay), 1)
+        delay = link.delay
         logging.debug(
-            "Added link %s -- %s with delay %d ms",
+            "Added link %s -- %s with delay %.6f ms",
             link.source.name,
             link.target.name,
             delay,

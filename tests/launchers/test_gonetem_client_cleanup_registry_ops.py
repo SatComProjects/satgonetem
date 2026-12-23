@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import subprocess
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -26,10 +25,6 @@ def _launcher(**kwargs) -> GoNetEmLauncher:
         project_name="test-project",
         **kwargs,
     )
-
-
-def _completed(returncode=0, stdout="", stderr=""):
-    return subprocess.CompletedProcess(["docker"], returncode, stdout, stderr)
 
 
 def _link(**overrides):
@@ -117,57 +112,22 @@ def test_close_transport_logs_channel_close_failure(caplog):
     assert launcher._client is None
 
 
-# Docker cleanup
-
-
-def test_parse_project_containers_skips_malformed_lines():
-    stdout = (
-        "id1\tntmprj.Sat0\nmalformed-without-tab\nid2\tntmprj\nid3\tother-container\n\n"
-    )
-
-    assert GoNetEmLauncher._parse_project_containers(stdout, "prj") == ["id1", "id2"]
-
-
-def test_run_docker_command_reports_oserror(caplog):
-    launcher = _launcher()
-    launcher._command_runner = MagicMock()
-    launcher._command_runner.run.side_effect = OSError("docker missing")
-
-    with caplog.at_level(logging.ERROR):
-        succeeded = launcher._run_docker_command(["docker", "rm", "id1"])
-
-    assert succeeded is False
-    assert "failed to run docker rm id1: docker missing" in caplog.text
-
-
-def test_list_project_containers_returns_none_on_oserror(caplog):
-    launcher = _launcher()
-    launcher._command_runner = MagicMock()
-    launcher._command_runner.run.side_effect = OSError("cannot execute docker")
-
-    with caplog.at_level(logging.ERROR):
-        containers = launcher._list_project_containers("prj")
-
-    assert containers is None
-    assert "could not list Docker containers: cannot execute docker" in caplog.text
+# Project cleanup
 
 
 def test_force_close_without_request_only_closes_transport():
     launcher = _launcher()
-    launcher._command_runner = MagicMock()
     launcher._request = None
     client = launcher._client = MagicMock()
 
     assert launcher.force_close_project() is True
 
-    launcher._command_runner.run.assert_not_called()
+    client.ServerCleanContainers.assert_not_called()
     client.ProjectClose.assert_not_called()
 
 
 def test_force_close_logs_project_close_failure_and_retains_transport(caplog):
     launcher = _launcher()
-    launcher._command_runner = MagicMock()
-    launcher._command_runner.run.return_value = _completed()
     launcher._client = MagicMock()
     launcher._client.ProjectClose.side_effect = RuntimeError("close exploded")
     launcher._request = netem_pb2.ProjectRequest(id="prj")
@@ -186,8 +146,6 @@ def test_force_close_logs_project_close_failure_and_retains_transport(caplog):
 def test_force_close_drains_stream_before_closing_transport():
     launcher = _launcher()
     launcher._client = MagicMock()
-    launcher._command_runner = MagicMock()
-    launcher._command_runner.run.return_value = _completed()
     launcher._request = netem_pb2.ProjectRequest(id="prj")
     channel = launcher._channel = MagicMock()
     events = []
@@ -204,12 +162,13 @@ def test_force_close_drains_stream_before_closing_transport():
     launcher._client.ProjectClose.return_value = stream()
     channel.close.side_effect = lambda: events.append("transport-closed")
     client = launcher._client
+    request = launcher._request
 
     launcher.force_close_project()
 
     assert events == ["first", "second", "exhausted", "transport-closed"]
     client.ProjectClose.assert_called_once_with(
-        launcher._request, timeout=FORCE_CLOSE_TIMEOUT_SECONDS
+        request, timeout=FORCE_CLOSE_TIMEOUT_SECONDS
     )
     assert launcher._client is None
     assert launcher._channel is None
@@ -218,13 +177,11 @@ def test_force_close_drains_stream_before_closing_transport():
 def test_force_close_retains_transport_when_stream_raises(caplog):
     launcher = _launcher()
     launcher._client = MagicMock()
-    launcher._command_runner = MagicMock()
-    launcher._command_runner.run.return_value = _completed()
     launcher._request = netem_pb2.ProjectRequest(id="prj")
     channel = launcher._channel = MagicMock()
 
     def stream():
-        yield None
+        yield netem_pb2.ProjectCloseMsg()
         raise RuntimeError("stream exploded")
 
     launcher._client.ProjectClose.return_value = stream()

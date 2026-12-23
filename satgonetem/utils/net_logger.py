@@ -8,8 +8,7 @@ do not ship the binary. The sampler appends one JSON object per sample to
 single bits-per-second value, ``max(rx_bps, tx_bps)``, because the topology
 link key is direction-independent.
 
-``/tmp`` is bind-mounted into every node container by the launchers, so the
-host-side monitor can read the same files without an RPC.
+The monitor reads the latest sample inside each attached node via NodeRun.
 """
 
 from __future__ import annotations

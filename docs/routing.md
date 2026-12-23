@@ -38,12 +38,12 @@ Daemon lifecycle methods and the documented public APIs are unchanged.
 
 ## Built-in routing methods
 
-| Config name       | Daemon class          | Description                                     |
-|-------------------|-----------------------|-------------------------------------------------|
-| `static`          | `StaticRoutingDaemon` | Dijkstra shortest-path, applied via `ip route`  |
-| `dynamic-ospf`    | `OSPFDaemon`          | FRR OSPF v2, integrated config written per node |
-| `dynamic-isis`    | `ISISSRDaemon`        | FRR IS-IS with SR-MPLS                          |
-| `sr-mpls`         | `SRMPLSDaemon`        | Segment Routing with MPLS label stacks          |
+| Config name       | Daemon class          | Description                                               |
+|-------------------|-----------------------|-----------------------------------------------------------|
+| `static`          | `StaticRoutingDaemon` | Dijkstra shortest-path, IPv4 `/32` + optional IPv6 `/128` |
+| `dynamic-ospf`    | `OSPFDaemon`          | FRR OSPF v2 (and OSPFv3 when `ipv6_enabled=True`)         |
+| `dynamic-isis`    | `ISISSRDaemon`        | FRR IS-IS with SR-MPLS (and IPv6 IS-IS when enabled)      |
+| `sr-mpls`         | `SRMPLSDaemon`        | Segment Routing with MPLS label stacks (IPv4)             |
 
 The active method is selected by `routing_method` in `config.yaml`, or by passing
 `routing_method` to `topology.init_routing()`.

@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 import contextlib
 
 from satgonetem.traffic import iperf3_ports
-from satgonetem.traffic.flow import ThreadedFlow
+from satgonetem.traffic.flow import ThreadedFlow, resolve_loopback_ip
 from satgonetem.traffic.iperf3_config import Iperf3Config
 from satgonetem.traffic.iperf3_io import (
     _extract_iperf3_json,
@@ -264,8 +264,8 @@ class Iperf3Flow(ThreadedFlow):
             run_id = uuid.uuid4().hex[:8]
             client_json = f"/tmp/iperf3_cli_{self.source.name}_{self.destination.name}_{run_id}.json"
             server_json = f"/tmp/iperf3_srv_{self.source.name}_{self.destination.name}_{run_id}.json"
-            dst_ip = self.destination.loopback.ipv4
-            src_ip = self.source.loopback.ipv4
+            dst_ip = resolve_loopback_ip(self.destination, self.config.ip_version)
+            src_ip = resolve_loopback_ip(self.source, self.config.ip_version)
             run_config = replace(self.config, port=self._reserve_port())
 
             server_cmd = (

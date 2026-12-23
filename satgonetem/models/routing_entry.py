@@ -16,30 +16,32 @@ class RoutingEntry:
         source_node: str = "",
         source: str = "",
     ) -> None:
-
-        if protocol != "ipv4":
-            raise ValueError("Unsupported protocol. Only 'ipv4' is supported.")
-
-        if not (0 <= prefix <= 32):
+        if protocol not in ("ipv4", "ipv6"):
             raise ValueError(
-                f"Invalid prefix length for IPv4: {prefix}. Must be between 0 and 32."
+                "Unsupported protocol. Only 'ipv4' and 'ipv6' are supported."
             )
 
-        """
-        Constructor for the RoutingEntry class.
-        :param destination: The destination IPv4 address.
-        :param interface: The interface through which the destination is reachable.
-        :param gateway: The gateway IPv4 address for the route.
-        :param prefix: The prefix length for the route (default is 16).
-        :param protocol: The protocol type. Only 'ipv4' is supported.
-        """
+        max_prefix = 32 if protocol == "ipv4" else 128
+        if not (0 <= prefix <= max_prefix):
+            family_label = "IPv4" if protocol == "ipv4" else "IPv6"
+            raise ValueError(
+                f"Invalid prefix length for {family_label}: {prefix}. "
+                f"Must be between 0 and {max_prefix}."
+            )
 
+        self.protocol = protocol
         self.prefix = prefix
+        summarizer = (
+            IPUtils.summarize_ipv4_address
+            if protocol == "ipv4"
+            else IPUtils.summarize_ipv6_address
+        )
+        family_label = "IPv4" if protocol == "ipv4" else "IPv6"
         try:
-            self.destination = IPUtils.summarize_ipv4_address(destination, prefix)
+            self.destination = summarizer(destination, prefix)
         except ValueError as exc:
             raise ValueError(
-                f"Invalid IPv4 address: {destination} to destination {target_node}"
+                f"Invalid {family_label} address: {destination} to destination {target_node}"
             ) from exc
         self.interface = interface
         self.gateway = gateway
@@ -47,7 +49,7 @@ class RoutingEntry:
         self.update = True
         self.source_node = source_node
         if source:
-            self.source = IPUtils.summarize_ipv4_address(source, prefix)
+            self.source = summarizer(source, prefix)
         else:
             self.source = source
 
@@ -59,10 +61,19 @@ class RoutingEntry:
             and self.interface == other.interface
             and self.gateway == other.gateway
             and self.prefix == other.prefix
+            and getattr(self, "protocol", "ipv4") == getattr(other, "protocol", "ipv4")
         )
 
     def __hash__(self) -> int:
-        return hash((self.destination, self.interface, self.gateway, self.prefix))
+        return hash(
+            (
+                self.destination,
+                self.interface,
+                self.gateway,
+                self.prefix,
+                getattr(self, "protocol", "ipv4"),
+            )
+        )
 
     @classmethod
     def from_validated(
@@ -74,14 +85,16 @@ class RoutingEntry:
         target_node: str,
         source_node: str,
         source: str,
+        protocol: str = "ipv4",
     ) -> RoutingEntry:
         """Create an entry without re-validating/summarizing IPs.
 
         Assumes ``destination`` and ``source`` are already summarized to
-        ``prefix``.  This skips the expensive IPv4 parsing done by ``__init__``
+        ``prefix``.  This skips the expensive IP parsing done by ``__init__``
         and is intended for hot paths where inputs are known to be valid.
         """
         entry = cls.__new__(cls)
+        entry.protocol = protocol
         entry.prefix = prefix
         entry.destination = destination
         entry.interface = interface

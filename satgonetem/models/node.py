@@ -18,6 +18,7 @@ import base64
 import ipaddress
 import logging
 import shlex
+from collections.abc import Callable
 from typing import Any
 
 # Ensure the protobuf dependency for netem_pb2 is loaded first.
@@ -27,10 +28,9 @@ from satgonetem.link_budget.antenna import Antenna
 from satgonetem.models.interface import Interface
 from satgonetem.models.routing_entry import RoutingEntry
 from satgonetem.ports import (
-    ContainerRuntime,
-    DockerContainerRuntime,
     LinuxNetworkNamespace,
     NetworkNamespace,
+    local_container_pid,
 )
 from satgonetem.utils.utils import unique_pair_id
 
@@ -46,6 +46,8 @@ class Node:
         self.ipv4_routing_table: list[RoutingEntry] = []
         self.interfaces: list[Interface] = []
         self.ipv4_previous_routing_table: list[RoutingEntry] = []
+        self.ipv6_routing_table: list[RoutingEntry] = []
+        self.ipv6_previous_routing_table: list[RoutingEntry] = []
         self.entries_to_edit: list[Any] = []
         self.type: str
         self.command_output = ""
@@ -59,11 +61,7 @@ class Node:
         # We create a loopback interface for the node
         self.loopback = Interface("lo", iface_type="lo")
 
-        # Container/runtime boundaries; injectable for tests.
-        self.container: Any = None
-        self.container_pid: int | None = None
         self.image = ""
-        self.container_runtime: ContainerRuntime = DockerContainerRuntime()
         self.network_namespace: NetworkNamespace = LinuxNetworkNamespace()
 
         # gRPC client for GoNetem NodeRun (set by launcher after topology start)
@@ -84,85 +82,29 @@ class Node:
                 return ["sh", "-c", command]
         return list(command)
 
-    def execute_command_docker(
-        self,
-        command: str | list[str],
-        detach: bool = False,
-        ok_exit_codes: tuple[int, ...] = (0,),
-    ) -> str:
-        """
-        Backup of the original docker-based command execution.
-
-        Execute a command in the container using docker-py.
-
-        Args:
-            command: The shell command to execute.
-            detach: If True, run the command in the background and return
-                immediately.
-
-        Returns:
-            The command's stdout as a stripped string. Returns an empty string
-            when *detach* is True.
-
-        Raises:
-            RuntimeError: If the container is not initialized, the command
-                string is malformed, or the command exits with an unexpected
-                status.
-        """
-        if not self.container:
-            raise RuntimeError(f"Container {self.name} is not initialized.")
-
-        cmd = self._prepare_command(command)
-
-        exit_code, output = self.container_runtime.exec(
-            self.container, cmd, detach=detach
-        )
-        if detach:
-            return ""
-        decoded = output.decode("utf-8").strip() if output else ""
-        self.command_output = decoded
-        if exit_code not in ok_exit_codes:
-            raise RuntimeError(
-                f"Command failed in {self.name} (exit {exit_code}): {decoded}"
-            )
-        return decoded
-
-    def _require_container_pid(self, node: Node) -> int:
-        """Return *node*'s container PID, resolving and caching it if needed."""
-        if node.container_pid is not None:
-            return node.container_pid
-        if node.container is not None:
-            pid = self.container_runtime.pid(node.container)
-            if pid is not None:
-                node.container_pid = pid
-                return pid
-        raise RuntimeError(
-            f"Cannot create interface on {node.name}: container PID is not available"
-        )
+    @property
+    def is_attached(self) -> bool:
+        """Whether the launcher supplied a project and a NodeRun client."""
+        return self.grpc_client is not None and bool(self.project_id)
 
     def create_dummy_interface(self, name: str) -> None:
-        """Create a dummy interface inside the node's container namespace."""
-        pid = self._require_container_pid(self)
-        try:
-            self.network_namespace.create_dummy_interface(pid, name)
-        except Exception as exc:
-            logging.error(
-                "Failed to create dummy interface %s on %s: %s",
-                name,
-                self.name,
-                exc,
-            )
-            raise
+        """Create and enable a dummy interface inside the node."""
+        interface = shlex.quote(name)
+        self.execute_command(
+            f"ip link add {interface} type dummy && ip link set {interface} up"
+        )
 
     def connect_to(
         self,
         peer_node: Node,
         peer1_name: str,
         peer2_name: str,
+        *,
+        pid_resolver: Callable[[str, str], int] = local_container_pid,
     ) -> None:
-        """Create a veth pair between this node and *peer_node*."""
-        source_pid = self._require_container_pid(self)
-        destination_pid = self._require_container_pid(peer_node)
+        """Wire two host-local nodes explicitly (requires the hil extra)."""
+        source_pid = pid_resolver(self.project_id, self.name)
+        destination_pid = pid_resolver(peer_node.project_id, peer_node.name)
         try:
             self.network_namespace.create_veth(
                 source_pid, destination_pid, peer1_name, peer2_name
@@ -180,72 +122,47 @@ class Node:
         self,
         command: str | list[str],
         detach: bool = False,
-        use_docker_cli: bool = False,
         ok_exit_codes: tuple[int, ...] = (0,),
+        *,
+        timeout_s: float | None = None,
     ) -> str:
+        """Run shell text or argv via NodeRun and check the exit code.
+
+        Detached calls check the background launch only and return empty output.
         """
-        Execute a command on the node.
+        from satgonetem.proto import netem_pb2
 
-        Uses the GoNetem gRPC ``NodeRun`` when a gRPC client is available and
-        *detach* is False; otherwise falls back to the docker-based
-        :meth:`execute_command_docker`.
-
-        Args:
-            command: The shell command to execute.
-            detach: If True, run the command in the background and return
-                immediately.  Detached execution always uses docker.
-            use_docker_cli: Skip gRPC and run the command through Docker.
-            ok_exit_codes: Exit codes that are not errors. Tools such as ping
-                and hping3 return 1 for a normal run with no replies.
-
-        Returns:
-            The command's stdout as a stripped string. Returns an empty string
-            when *detach* is True.
-
-        Raises:
-            RuntimeError: If the node is not ready, the command string is
-                malformed, or the command exits with an unexpected status.
-        """
-        if use_docker_cli:  # Skip directly to docker
-            return self.execute_command_docker(command, detach, ok_exit_codes)
-        if self.grpc_client and not detach:
-            import grpc
-
-            from satgonetem.proto import netem_pb2
-
-            cmd = self._prepare_command(command)
-            request = netem_pb2.NodeRunRequest(  # type: ignore[attr-defined]
-                prjId=self.project_id,
-                node=self.name,
-                cmd=cmd,
+        if not self.is_attached:
+            raise RuntimeError(f"{self.name} is not attached to a GoNetEm project")
+        cmd = self._prepare_command(command)
+        if detach:
+            cmd = ["sh", "-c", f"nohup {shlex.join(cmd)} </dev/null >/dev/null 2>&1 &"]
+        request = netem_pb2.NodeRunRequest(
+            prjId=self.project_id, node=self.name, cmd=cmd
+        )
+        response = (
+            self.grpc_client.NodeRun(request)
+            if timeout_s is None
+            else self.grpc_client.NodeRun(request, timeout=timeout_s)
+        )
+        if response.status.code == netem_pb2.StatusCode.ERROR:
+            raise RuntimeError(
+                f"NodeRun failed for {self.name}: {response.status.error}"
             )
-            try:
-                response = self.grpc_client.NodeRun(request)
-            except grpc.RpcError as exc:
-                if exc.code() == grpc.StatusCode.UNIMPLEMENTED:
-                    return self.execute_command_docker(command, detach, ok_exit_codes)
-                raise
-            if response.status.code == netem_pb2.StatusCode.ERROR:  # type: ignore[attr-defined]
-                raise RuntimeError(
-                    f"NodeRun failed for {self.name}: {response.status.error}"
-                )
-            decoded = response.stdout.decode("utf-8").strip() if response.stdout else ""
-            decoded_err = (
-                response.stderr.decode("utf-8").strip() if response.stderr else ""
-            )
+        decoded = response.stdout.decode("utf-8").strip() if response.stdout else ""
+        if not detach:
             self.command_output = decoded
-            if response.exitCode not in ok_exit_codes:
-                detail = decoded
-                if decoded_err:
-                    detail = (
-                        f"{decoded}\nstderr: {decoded_err}" if decoded else decoded_err
-                    )
-                raise RuntimeError(
-                    f"Command failed in {self.name} (exit {response.exitCode}): {detail}"
-                )
-            return decoded
-
-        return self.execute_command_docker(command, detach, ok_exit_codes)
+        if response.exitCode not in ok_exit_codes:
+            stderr = response.stderr.decode("utf-8").strip() if response.stderr else ""
+            detail = (
+                f"{decoded}\nstderr: {stderr}"
+                if decoded and stderr
+                else decoded or stderr
+            )
+            raise RuntimeError(
+                f"Command failed in {self.name} (exit {response.exitCode}): {detail}"
+            )
+        return "" if detach else decoded
 
     def set_ipv4_to_containers(
         self,

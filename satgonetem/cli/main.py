@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import socket
 import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -34,22 +33,11 @@ def _check_python() -> DoctorCheck:
     )
 
 
-def _check_docker() -> DoctorCheck:
-    try:
-        import docker
-
-        client = docker.from_env(timeout=2)
-        client.ping()
-        return DoctorCheck("docker", True, "daemon reachable")
-    except Exception as exc:  # noqa: BLE001 - report prerequisite failure
-        return DoctorCheck("docker", False, str(exc))
-
-
 def _check_server(address: str) -> DoctorCheck:
     try:
         host, port_text = address.rsplit(":", 1)
-        if host.startswith("[") and host.endswith("]"):
-            host = host[1:-1]
+        if not host:
+            raise ValueError("empty host")
         port = int(port_text)
     except (ValueError, AttributeError):
         return DoctorCheck("gonetem", False, f"invalid server address {address!r}")
@@ -58,9 +46,22 @@ def _check_server(address: str) -> DoctorCheck:
             "gonetem", False, f"invalid server port {port} in {address!r}"
         )
     try:
-        with socket.create_connection((host, port), timeout=2):
-            return DoctorCheck("gonetem", True, f"{host}:{port} reachable")
-    except OSError as exc:
+        from google.protobuf import empty_pb2
+
+        from satgonetem.ports import GoNetEmGrpcClientFactory
+        from satgonetem.proto import netem_pb2
+
+        connection = GoNetEmGrpcClientFactory().connect(address)
+        try:
+            response = connection.client.ServerGetVersion(empty_pb2.Empty(), timeout=2)
+        finally:
+            connection.close()
+        if response.status.code != netem_pb2.StatusCode.OK or not response.version:
+            return DoctorCheck(
+                "gonetem", False, response.status.error or "Missing server version"
+            )
+        return DoctorCheck("gonetem", True, f"{address} · {response.version}")
+    except Exception as exc:
         return DoctorCheck("gonetem", False, str(exc))
 
 
@@ -84,7 +85,6 @@ def doctor_checks(server: str = "localhost:10110") -> list[DoctorCheck]:
     """Run all prerequisite checks."""
     return [
         _check_python(),
-        _check_docker(),
         _check_server(server),
         _check_topology_data(),
     ]

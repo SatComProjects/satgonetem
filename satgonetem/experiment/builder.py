@@ -7,12 +7,14 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from sat_com_builder.models import (
+    AddressingPlanType,
     GroundConnectivityProperty,
     OrbitalConnectivityProperty,
     SimulationProperty,
     WalkerShellProperty,
 )
 from sat_com_constellation.models import WalkerConstellationProperty
+from sat_com_model.models import OpticalInterSatelliteLinkModel
 
 from satgonetem.experiment.scenario import Scenario, ShellSpec
 from satgonetem.services.topology_satcom import NetworkConfig, TopologyManager
@@ -31,9 +33,9 @@ def _walker_shell(
     spec: ShellSpec, ground_station_ids: list[str]
 ) -> WalkerShellProperty:
     design = default_ballard_layout_design() if spec.pattern == "delta" else None
-    return WalkerShellProperty(
-        type=spec.pattern,
-        constellation_property=WalkerConstellationProperty(
+    kwargs: dict[str, Any] = {
+        "type": spec.pattern,
+        "constellation_property": WalkerConstellationProperty(
             identifier=spec.identifier,
             amount_of_orbit_plane=spec.planes,
             amount_of_satellite_per_orbit_plane=spec.satellites_per_plane,
@@ -42,18 +44,17 @@ def _walker_shell(
             phase_difference_between_satellites=spec.phase_difference,
             design=design,
         ),
-        orbital_connectivity_property=OrbitalConnectivityProperty(
+        "orbital_connectivity_property": OrbitalConnectivityProperty(
             adjacent_inter_satellite_shifting=0,
-            maximum_inter_satellite_count=4,
-            maximum_inter_satellite_range_distance=1500.0,
-            maximum_ground_station_range=1500.0,
-            maximum_user_terminal_range=1000.0,
             maximum_connected_ground_object=10000,
             maximum_connected_user_terminal=500,
             maximum_connected_ground_station=10,
         ),
-        ground_object_white_list=ground_station_ids,
-    )
+        "ground_object_white_list": ground_station_ids,
+    }
+    if spec.addressing_plan is not None:
+        kwargs["static_addressing_plan"] = AddressingPlanType(spec.addressing_plan)
+    return WalkerShellProperty(**kwargs)
 
 
 def build_scenario_topology(
@@ -108,7 +109,7 @@ def build_scenario_topology(
                         ),
                         elevation_above_horizon=10.0,
                         maximum_satellite_range_distance=1500.0,
-                        shell_white_lists=[
+                        shells_whitelist=[
                             shell.identifier for shell in scenario.shells
                         ],
                         maximum_connected_satellites=3,
@@ -121,6 +122,10 @@ def build_scenario_topology(
         payload["walker_shells"] = [
             _walker_shell(shell, shell_ids).model_dump() for shell in scenario.shells
         ]
+        payload["inter_satellite_link_connection_strategy"] = scenario.isl_strategy
+        payload["optical_inter_satellite_link_model"] = OpticalInterSatelliteLinkModel(
+            scenario.optical_link_model
+        )
         simulation_property = SimulationProperty.model_validate(payload)
         topology = TopologyManager.from_satcom(simulation_property, network_config)
     except BaseException:

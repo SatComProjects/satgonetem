@@ -66,6 +66,7 @@
     "network_launcher": "GONETEM",
     "gonetem_server": "localhost:10110",
     "use_budget": false,
+    "use_event_bus": false,
     "ground_station_pool": "10.0.0.0/10",
     "satellite_pool": "10.128.0.0/9",
     "user_terminal_pool": "10.64.0.0/10",

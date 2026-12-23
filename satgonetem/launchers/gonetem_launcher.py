@@ -27,12 +27,8 @@ from satgonetem.launchers.gonetem_project import (
     _tbf_qos as _tbf_qos,
 )
 from satgonetem.ports import (
-    CommandRunner,
-    ContainerRuntime,
-    DockerContainerRuntime,
     GoNetEmGrpcClientFactory,
     GrpcClientFactory,
-    default_runner,
 )
 from satgonetem.proto import netem_pb2
 
@@ -57,8 +53,6 @@ class GoNetEmLauncher(
         netem_limit: int = 1000,
         txqueuelen: int = 1000,
         client_factory: GrpcClientFactory | None = None,
-        command_runner: CommandRunner | None = None,
-        container_runtime: ContainerRuntime | None = None,
     ) -> None:
         super().__init__(
             project_name,
@@ -77,8 +71,6 @@ class GoNetEmLauncher(
         self._request: netem_pb2.ProjectRequest | None = None  # type: ignore[name-defined]
         self._client_factory = client_factory or GoNetEmGrpcClientFactory()
         self._connection = None
-        self._command_runner = command_runner or default_runner
-        self._container_runtime = container_runtime or DockerContainerRuntime()
         self._project_builder = GoNetEmProjectBuilder(self)
 
     # Project file generation

@@ -43,7 +43,8 @@ class _RecordingGroundStation(GroundStation):
         super().__init__(name)
         self.id = node_id
         self.loopback.set_ip(loopback)
-        self.container = object()
+        self.grpc_client = object()
+        self.project_id = "prj"
         self.commands: list[list[str]] = []
 
     def execute_command(self, command: list[str]) -> str:
@@ -57,7 +58,8 @@ class _RecordingSatellite(Satellite):
         self.id = node_id
         self.loopback.set_ip(loopback)
         self.set_addressable(True)
-        self.container = object()
+        self.grpc_client = object()
+        self.project_id = "prj"
         self.commands: list[list[str]] = []
 
     def execute_command(self, command: list[str]) -> str:
@@ -209,10 +211,10 @@ def test_install_source_routes_reinstalls_every_desired_command() -> None:
 def test_enable_pass_uses_the_supplied_callable_and_counts_failures() -> None:
     sat = MagicMock()
     sat.name = "Sat0"
-    sat.container = object()
+    sat.is_attached = True
     gs = MagicMock()
     gs.name = "Gnd1"
-    gs.container = object()
+    gs.is_attached = True
     topology = _FakeTopology([sat], [gs])
 
     def enable(node) -> None:

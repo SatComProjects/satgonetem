@@ -24,6 +24,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+      - name: Install Pillow build dependencies
+        run: bash .github/scripts/install-pillow-deps.sh
       - name: Set up uv and Python
         uses: astral-sh/setup-uv@v10.4.2
         with:
@@ -47,6 +49,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+      - name: Install Pillow build dependencies
+        run: bash .github/scripts/install-pillow-deps.sh
       - name: Set up uv and Python
         uses: astral-sh/setup-uv@v10.4.2
         with:
@@ -70,6 +74,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+      - name: Install Pillow build dependencies
+        run: bash .github/scripts/install-pillow-deps.sh
       - name: Set up uv and Python
         uses: astral-sh/setup-uv@v10.4.2
         with:
@@ -105,6 +111,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+      - name: Install Pillow build dependencies
+        run: bash .github/scripts/install-pillow-deps.sh
       - name: Set up uv and Python
         uses: astral-sh/setup-uv@v10.4.2
         with:
@@ -131,6 +139,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+      - name: Install Pillow build dependencies
+        run: bash .github/scripts/install-pillow-deps.sh
       - name: Set up uv and Python
         uses: astral-sh/setup-uv@v10.4.2
         with:
@@ -169,6 +179,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+      - name: Install Pillow build dependencies
+        run: bash .github/scripts/install-pillow-deps.sh
       - name: Set up uv and Python
         uses: astral-sh/setup-uv@v10.4.2
         with:

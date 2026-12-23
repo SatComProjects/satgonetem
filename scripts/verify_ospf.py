@@ -7,7 +7,7 @@ route installation, and verifies ICMP reachability across all hops.
 
 Examples:
     .venv/bin/python scripts/verify_ospf.py
-    .venv/bin/python scripts/verify_ospf.py --transport docker
+    .venv/bin/python scripts/verify_ospf.py --transport grpc
 """
 
 from __future__ import annotations

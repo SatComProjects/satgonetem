@@ -36,6 +36,8 @@ jobs:
           cache-dependency-glob: uv.lock
       - name: Verify lockfile is up to date
         run: uv lock --check
+      - name: Install Pillow build dependencies
+        run: bash .github/scripts/install-pillow-deps.sh
       - name: Install development environment
         run: uv sync --frozen --extra dev
       - name: Lint with ruff

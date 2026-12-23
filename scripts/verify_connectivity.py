@@ -7,10 +7,7 @@ addresses across a GSL and an ISL.
 
 Examples:
     .venv/bin/python scripts/verify_connectivity.py
-    .venv/bin/python scripts/verify_connectivity.py --transport docker
-
-``--transport docker`` bypasses GoNetEm NodeRun and executes commands with
-docker-py.  Use it when the GoNetEm server cannot nsenter into containers.
+    .venv/bin/python scripts/verify_connectivity.py --transport grpc
 """
 
 from __future__ import annotations
@@ -95,19 +92,6 @@ def run(transport: str) -> int:
         print("starting GoNetEm ...", flush=True)
         topology.start_gonetem()
 
-        if transport == "docker":
-            missing = []
-            for node in (sat0, sat1, gs):
-                if node.container is None:
-                    missing.append(node.name)
-                # Force docker-py instead of GoNetEm NodeRun.
-                node.grpc_client = None
-            if missing:
-                raise RuntimeError(
-                    "launcher did not attach docker containers: "
-                    + ", ".join(missing)
-                )
-
         print("pushing planned addresses ...", flush=True)
         topology.set_ip_addresses()
         print("installing static routes ...", flush=True)
@@ -155,7 +139,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--transport",
-        choices=("grpc", "docker"),
+        choices=("grpc",),
         default="grpc",
         help="command transport for container operations (default: grpc)",
     )

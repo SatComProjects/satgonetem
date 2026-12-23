@@ -11,7 +11,6 @@ import grpc
 from google.protobuf import empty_pb2
 
 from satgonetem.launchers.gonetem_client import GoNetEmClientMixin
-from satgonetem.launchers.gonetem_inspection import container_name
 from satgonetem.proto import netem_pb2
 
 LINK_UPDATE_CHUNK_SIZE = 512
@@ -166,8 +165,6 @@ class GoNetEmLifecycleMixin(GoNetEmClientMixin):
             self._topology_manager.client = client
             self._topology_manager.request = self._request
 
-            # Attach docker-py container objects and PIDs to each node so that
-            # subsequent operations (exec_run, enable_mpls, FRR init, etc.) work.
             self._attach_containers(nodes, project_id)
 
             return (container_time, link_time)
@@ -220,34 +217,10 @@ class GoNetEmLifecycleMixin(GoNetEmClientMixin):
         return False
 
     def _attach_containers(self, nodes: list, project_id: str) -> None:
-        """Resolve container objects and PIDs for each node after TopologyRun."""
-        nodes_by_name = {node.name: node for node in nodes}
-        attached = 0
-
-        for node_name, node in nodes_by_name.items():
-            name = container_name(project_id, node_name)
-            try:
-                container = self._container_runtime.get(name)
-                node.container = container
-                pid = container.attrs.get("State", {}).get("Pid")
-                if pid:
-                    node.container_pid = int(pid)
-                attached += 1
-            except Exception as exc:
-                logging.warning(
-                    "GoNetEmLauncher: could not attach container for %s: %s",
-                    node_name,
-                    exc,
-                )
-
-        # Attach gRPC client and project ID so nodes can use NodeRun
-        for node in nodes_by_name.values():
+        """Bind each launched node to the open GoNetEm project."""
+        for node in nodes:
             node.grpc_client = self._client
             node.project_id = project_id
-
-        logging.info(
-            "GoNetEmLauncher: attached %d/%d containers.", attached, len(nodes_by_name)
-        )
 
     def wire_links(
         self,
@@ -263,9 +236,27 @@ class GoNetEmLifecycleMixin(GoNetEmClientMixin):
     ) -> None:
         if self._client is None or self._request is None:
             return
+        try:
+            self._close_nodes(progress_cb=progress_cb)
+        finally:
+            self._close_transport()
+
+    def _close_nodes(
+        self,
+        *,
+        progress_cb: Callable[[str, int, int], None] | None = None,
+        timeout: float | None = None,
+    ) -> None:
+        """Drain and validate the close stream before releasing the project."""
         node_count = node_close = 0
         try:
-            for msg in self._client.ProjectClose(self._request):
+            client = self._get_client()
+            stream = (
+                client.ProjectClose(self._request)
+                if timeout is None
+                else client.ProjectClose(self._request, timeout=timeout)
+            )
+            for msg in stream:
                 if msg.code == netem_pb2.ProjectCloseMsg.NODE_COUNT:
                     node_count = msg.total
                     if progress_cb:
@@ -275,9 +266,15 @@ class GoNetEmLifecycleMixin(GoNetEmClientMixin):
                     if progress_cb:
                         progress_cb("CLOSE_NODE_CLOSE", node_close, node_count)
             if node_count and node_close != node_count:
-                raise RuntimeError(
-                    "GoNetEmLauncher: ProjectClose incomplete: "
-                    f"closed {node_close} of {node_count} node(s)"
+                # Close progress is best effort; the final batched events can
+                # race with the gRPC stream shutdown after the server has
+                # already removed the project. A cleanly completed stream is
+                # the success signal.
+                logging.warning(
+                    "GoNetEmLauncher: ProjectClose progress incomplete: "
+                    "reported %d of %d node(s) closed; treating clean stream end as success",
+                    node_close,
+                    node_count,
                 )
         except Exception as exc:
             logging.error("GoNetEmLauncher: ProjectClose failed: %s", exc)
@@ -287,7 +284,6 @@ class GoNetEmLifecycleMixin(GoNetEmClientMixin):
         else:
             self._request = None
         finally:
-            self._close_transport()
             if progress_cb:
                 progress_cb("CLOSE_COMPLETED", node_close, node_count)
 

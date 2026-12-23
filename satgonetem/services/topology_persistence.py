@@ -343,11 +343,14 @@ def serialize_runtime_state(manager: Any) -> dict[str, Any]:
 
     for link in manager.simulation_manager.get_inter_satellites_links():
         direction = getattr(link.inter_satellite_direction, "name", "UNDEFINED")
-        record = {
+        record: dict[str, Any] = {
             "source": getattr(link.source, "satellite_name", ""),
             "destination": getattr(link.destination, "satellite_name", ""),
             "direction": direction,
         }
+        raw_model = getattr(link, "optical_link_model", None)
+        if raw_model is not None:
+            record["optical_link_model"] = str(getattr(raw_model, "value", raw_model))
         record.update(_link_state_record(manager, link))
         state["links"]["inter_satellite"].append(record)
 
@@ -532,7 +535,10 @@ def restore_runtime_state(
         except Exception as exc:  # noqa: BLE001 - one bad node must not abort
             logging.warning("Failed to restore point of presence %s: %s", pop_data, exc)
 
-    from sat_com_model.models import InterSatelliteLinkDirection
+    from sat_com_model.models import (
+        InterSatelliteLinkDirection,
+        OpticalInterSatelliteLinkModel,
+    )
 
     links = runtime_state.get("links", {})
     for isl in links.get("inter_satellite", []):
@@ -555,11 +561,19 @@ def restore_runtime_state(
             link = sim_manager.create_and_add_inter_satellite_link_connection(
                 sat_a, sat_b
             )
-            dir_name = isl.get("direction", "UNDEFINED")
-            if dir_name == "ORBITAL":
-                link.inter_satellite_direction = InterSatelliteLinkDirection.ORBITAL
-            elif dir_name == "ADJACENT":
-                link.inter_satellite_direction = InterSatelliteLinkDirection.ADJACENT
+            dir_name = str(isl.get("direction", "UNDEFINED")).upper()
+            try:
+                link.inter_satellite_direction = InterSatelliteLinkDirection[dir_name]
+            except KeyError:
+                link.inter_satellite_direction = InterSatelliteLinkDirection.UNDEFINED
+            raw_model = isl.get("optical_link_model")
+            if raw_model is not None:
+                try:
+                    link.optical_link_model = OpticalInterSatelliteLinkModel(
+                        str(raw_model).lower()
+                    )
+                except ValueError:
+                    logging.warning("Ignoring unknown optical_link_model %r", raw_model)
         except Exception as exc:
             logging.warning(f"Failed to restore ISL {isl}: {exc}")
 

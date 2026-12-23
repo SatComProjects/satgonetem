@@ -15,6 +15,32 @@ if TYPE_CHECKING:
     from satgonetem.models.node import Node
 
 
+def validate_ip_version(ip_version: int) -> int:
+    """Validate an IP address family selector (4 or 6)."""
+    if isinstance(ip_version, bool) or ip_version not in (4, 6):
+        raise ValueError(f"ip_version must be 4 or 6, got {ip_version!r}")
+    return ip_version
+
+
+def resolve_loopback_ip(node: Any, ip_version: int = 4) -> str:
+    """Return *node*'s loopback IP for *ip_version* (4 or 6).
+
+    Raises:
+        ValueError: If *ip_version* is invalid or the node has no loopback
+            address for the requested address family.
+    """
+    validate_ip_version(ip_version)
+    attr = "ipv6" if ip_version == 6 else "ipv4"
+    ip = getattr(node.loopback, attr, "") or ""
+    if not ip:
+        family = "IPv6" if ip_version == 6 else "IPv4"
+        node_name = getattr(node, "name", repr(node))
+        raise ValueError(
+            f"Node {node_name} has no {family} loopback address configured"
+        )
+    return str(ip)
+
+
 @runtime_checkable
 class Flow(Protocol):
     """Minimal flow surface used by FlowScheduler."""

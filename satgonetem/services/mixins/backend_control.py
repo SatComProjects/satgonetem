@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 import grpc
 
+from satgonetem.launchers.gonetem_inspection import inspect_project_node
 from satgonetem.models.link import validate_admin_up, validate_jitter, validate_loss
 from satgonetem.proto import netem_pb2
 from satgonetem.services.mixins.simulation_loop import ensure_simulation_lock
@@ -185,21 +186,24 @@ class BackendControlMixin:
     # ------------------------------------------------------------------
 
     def restart_node(self, node_name: str) -> None:
-        """Restart one node container and clear its stale local handle.
+        """Restart a node while retaining its project-scoped NodeRun binding.
 
-        The container handle is cleared even when the RPC raises: after a
-        restart attempt the old handle cannot be trusted. The container comes
-        back without addresses, routes, or qdiscs, so the caller must reapply
-        them before traffic flows again.
+        The caller must reapply addresses, routes and qdiscs after restart.
         """
         with ensure_simulation_lock(self):
             restart = self._control_backend("restart_node")
-            node = self._find_node(node_name)
-            try:
-                restart(node_name)
-            finally:
-                node.container = None
-                node.container_pid = None
+            self._find_node(node_name)
+            restart(node_name)
+
+    def inspect_node(self, project: dict, node_name: str) -> dict[str, str]:
+        """Read a node from the same project as the latest status snapshot."""
+        node = self._find_node(node_name)
+        if node.project_id != project.get("id"):
+            raise ValueError("GoNetEm project changed during inspection")
+        try:
+            return inspect_project_node(project, node_name, run=node.execute_command)
+        except grpc.RpcError as exc:
+            raise RuntimeError(f"Node inspection failed: {exc}") from exc
 
     def stop_all_nodes(self) -> None:
         """Stop the simulation loop, then stop every node container.

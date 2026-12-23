@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from satgonetem.traffic.flow import validate_ip_version
 from satgonetem.traffic.flow_scheduler import FlowScheduler
 from satgonetem.traffic.ping_utils import PingConfig, PingFlow
 
@@ -72,6 +73,7 @@ def build_connectivity_matrix(
     nodes: Sequence[Any],
     *,
     config: PingConfig | None = None,
+    ip_version: int = 4,
     max_workers: int = 128,
     flow_timeout_sec: float = 60.0,
     flow_factory: Callable[[Any, Any, PingConfig], Any] = PingFlow,
@@ -83,6 +85,8 @@ def build_connectivity_matrix(
         nodes: Nodes to test. Duplicate names are ignored after the first
             occurrence.
         config: Ping configuration. Defaults to ten fast, small pings.
+        ip_version: IP address family (``4`` or ``6``) used when *config* is
+            omitted.
         max_workers: Maximum concurrent flows passed to the scheduler.
         flow_timeout_sec: Per-flow timeout passed to the scheduler.
         flow_factory: Injection point for tests; defaults to :class:`PingFlow`.
@@ -92,8 +96,13 @@ def build_connectivity_matrix(
     Returns:
         A :class:`ConnectivityMatrix` with one result per ordered pair.
     """
+    validate_ip_version(ip_version)
     ping_config = config or PingConfig(
-        count=10, interval_sec=0.01, preload=1, packet_size=64
+        count=10,
+        interval_sec=0.01,
+        preload=1,
+        packet_size=64,
+        ip_version=ip_version,
     )
 
     unique_nodes = []

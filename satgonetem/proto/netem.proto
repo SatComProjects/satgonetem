@@ -210,6 +210,8 @@ message LinkConfig {
         // interface transmit queue length in packets. 0 keeps the server
         // default (1000).
         uint32 txqueuelen = 10;
+        // Exact propagation delay in ns. Zero falls back to delay (ms).
+        int64 delay_ns = 11;
     }
 
     string peer1 = 1;

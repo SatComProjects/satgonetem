@@ -134,7 +134,7 @@ class TestLinkDelay:
             type="InterSatelliteLink",
             default_capacity_kbps=1000,
         )
-        expected_ms = int((distance / SPEED_OF_LIGHT) * 1000)
+        expected_ms = round(distance / SPEED_OF_LIGHT * 1e9) / 1e6
         assert link.delay == expected_ms
 
     def test_zero_distance_gives_zero_delay(self):
@@ -422,7 +422,7 @@ class TestLinkSyncDistanceAndDelay:
 
         gsl_link.sync_distance_from_satcom_and_delay()
 
-        assert isinstance(gsl_link.delay, int)
+        assert gsl_link.delay == round(gsl_link.distance / SPEED_OF_LIGHT * 1e9) / 1e6
 
     def test_to_update_set_true_when_delay_changes(self, sat_node, gnd_node):
         link = Link(
@@ -932,3 +932,11 @@ class TestLinkBudgetDirectionAndUnclosable:
 
         assert link.peer1_capacity == 0
         assert link.peer2_capacity == 500
+
+
+def test_submillisecond_change_updates_link(gsl_link):
+    assert gsl_link.delay == 1.834603
+    gsl_link.to_update = False
+    gsl_link.update_distance_and_delay(550_001)
+    assert gsl_link.delay == 1.834606
+    assert gsl_link.to_update

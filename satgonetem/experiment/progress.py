@@ -12,6 +12,8 @@ RunPhase = Literal[
 
 
 class BackendStatusSource(Protocol):
+    def inspect_node(self, project: dict, node_name: str) -> dict[str, str]: ...
+
     def get_backend_status(self, *, timeout_s: float | None = None) -> dict: ...
 
 

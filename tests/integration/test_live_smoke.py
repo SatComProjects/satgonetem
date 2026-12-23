@@ -1,4 +1,4 @@
-"""Non-root live smoke: GoNetEm, Docker, planned addresses, routes, pings."""
+"""Non-root live smoke: GoNetEm, planned addresses, routes, pings."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from satgonetem.traffic import PingConfig
 from tests.support.live import (
     LiveEnvironment,
     assert_ping,
-    project_containers,
     wait_for_flow,
 )
 
@@ -26,18 +25,16 @@ def _ordered_nodes(topology: TopologyManager) -> list:
     )
 
 
-def test_server_version_and_required_images(live_env: LiveEnvironment) -> None:
-    """The gRPC handshake succeeds and every required image is local."""
+def test_server_version(live_env: LiveEnvironment) -> None:
+    """The gRPC handshake succeeds."""
     assert live_env.server_address
     assert live_env.server_version, "ServerGetVersion returned an empty version"
-    for image in live_env.required_images:
-        assert live_env.docker.images.get(image) is not None
 
 
 def test_three_node_topology_is_live(
     live_env: LiveEnvironment, live_topology: TopologyManager
 ) -> None:
-    """Every node has a running container, a PID, and its planned addresses."""
+    """Every node is running with a project binding and its planned addresses."""
     topology = live_topology
     assert len(topology.get_satellites()) == 2
     assert len(topology.get_ground_stations()) == 1
@@ -47,17 +44,18 @@ def test_three_node_topology_is_live(
     nodes = _ordered_nodes(topology)
     assert len(nodes) == 3
 
+    status = topology.get_backend_status(timeout_s=5)
+    assert status["id"] == project_id and status["running"]
+    assert len(status["nodes"]) == 3
+    assert {item["name"] for item in status["nodes"] if item["running"]} == {
+        node.name for node in nodes
+    }
     for node in nodes:
-        assert node.container is not None, f"{node.name}: no Docker container"
-        assert node.container.name == f"ntm{project_id}.{node.name}"
-        assert node.container_pid is not None and node.container_pid > 0, (
-            f"{node.name}: container PID was not attached"
-        )
+        assert node.is_attached
         assert node.project_id == project_id
-        assert node.grpc_client is not None
-        node.container.reload()
-        assert node.container.status == "running", f"{node.name} is not running"
-
+        detail = topology.inspect_node(status, node.name)
+        assert detail["node_state"] == "running"
+        assert "lo" in detail["addresses"]
         addresses = node.execute_command("ip -4 -o addr show")
         expected = [f"{node.loopback.ipv4}/{node.loopback.prefix_len}"]
         expected.extend(
@@ -70,8 +68,6 @@ def test_three_node_topology_is_live(
                 f"{node.name}: planned address {address} is not configured; "
                 f"live addresses:\n{addresses}"
             )
-
-    assert len(project_containers(live_env.docker, project_id)) == 3
 
 
 def test_links_and_static_routing_are_installed(

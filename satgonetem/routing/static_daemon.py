@@ -17,7 +17,11 @@ from typing import TYPE_CHECKING
 from google.protobuf import empty_pb2  # noqa: F401
 
 from satgonetem.routing.base_daemon import RoutingContext, RoutingDaemon
-from satgonetem.routing.commands import encode_ip_batch
+from satgonetem.routing.commands import (
+    enable_ipv6_forwarding,
+    encode_ip_batch,
+    encode_ipv6_batch,
+)
 from satgonetem.routing.peer_interface_index import PeerInterfaceIndex
 from satgonetem.routing.route_batch_installer import (
     MAX_ROUTE_NODES_PER_REQUEST,
@@ -104,6 +108,10 @@ class StaticRoutingDaemon(RoutingDaemon):
         """The interface version the cached maps were built from."""
         return self._peer_interface_index.iface_cache_version
 
+    def _ipv6_enabled(self) -> bool:
+        """Return whether the topology has dual-stack IPv6 enabled."""
+        return getattr(self.topology, "ipv6_enabled", False) is True
+
     def init(self, max_workers: int = 128) -> bool:
         """Initialize static IP routing.
 
@@ -122,10 +130,16 @@ class StaticRoutingDaemon(RoutingDaemon):
         self._failed_nodes.clear()
         try:
             self._populate_routing_tables()
-            for node in list(self.topology.get_satellites()) + list(
+            nodes = list(self.topology.get_satellites()) + list(
                 self.topology.get_ground_stations()
-            ):
+            )
+            ipv6_enabled = self._ipv6_enabled()
+            for node in nodes:
                 node.ipv4_previous_routing_table.clear()
+                if hasattr(node, "ipv6_previous_routing_table"):
+                    node.ipv6_previous_routing_table.clear()
+                if ipv6_enabled:
+                    enable_ipv6_forwarding(node)
 
             outcome = self._apply_all_routes(max_workers=max_workers)
             if outcome.error_nodes:
@@ -214,6 +228,10 @@ class StaticRoutingDaemon(RoutingDaemon):
                 continue
             n.ipv4_routing_table.clear()
             n.ipv4_previous_routing_table.clear()
+            if hasattr(n, "ipv6_routing_table"):
+                n.ipv6_routing_table.clear()
+            if hasattr(n, "ipv6_previous_routing_table"):
+                n.ipv6_previous_routing_table.clear()
 
     def _populate_routing_tables(self) -> None:
         """Populate IPv4 routing tables for all ground stations and satellites."""
@@ -277,29 +295,46 @@ class StaticRoutingDaemon(RoutingDaemon):
             The per-node outcome of the batch.
         """
         batches = {}
+        ipv6_enabled = self._ipv6_enabled()
         for node in nodes:
             live_devs = {iface.get_iname() for iface in node.interfaces}
+            table_pairs = [
+                (node.ipv4_previous_routing_table, node.ipv4_routing_table),
+            ]
+            if ipv6_enabled and hasattr(node, "ipv6_routing_table"):
+                table_pairs.append(
+                    (
+                        getattr(node, "ipv6_previous_routing_table", []),
+                        node.ipv6_routing_table,
+                    )
+                )
+            ops: list[RouteOperation] = []
             if node.name in self._failed_nodes:
-                diff_ops = self._emit_route_operations(
-                    node.ipv4_previous_routing_table,
-                    node.ipv4_routing_table,
-                    live_devs=live_devs,
-                )
-                deletes = [op for op in diff_ops if op.action == "del"]
-                replaces = self._emit_route_operations(
-                    [],
-                    node.ipv4_routing_table,
-                    live_devs=live_devs,
-                )
-                ops = deletes + replaces
+                for prev_tbl, curr_tbl in table_pairs:
+                    diff_ops = self._emit_route_operations(
+                        prev_tbl,
+                        curr_tbl,
+                        live_devs=live_devs,
+                    )
+                    deletes = [op for op in diff_ops if op.action == "del"]
+                    replaces = self._emit_route_operations(
+                        [],
+                        curr_tbl,
+                        live_devs=live_devs,
+                    )
+                    ops.extend(deletes)
+                    ops.extend(replaces)
                 if not ops:
                     self._failed_nodes.discard(node.name)
             else:
-                ops = self._emit_route_operations(
-                    node.ipv4_previous_routing_table,
-                    node.ipv4_routing_table,
-                    live_devs=live_devs,
-                )
+                for prev_tbl, curr_tbl in table_pairs:
+                    ops.extend(
+                        self._emit_route_operations(
+                            prev_tbl,
+                            curr_tbl,
+                            live_devs=live_devs,
+                        )
+                    )
             if ops:
                 batches[node] = ops
 
@@ -375,6 +410,9 @@ class StaticRoutingDaemon(RoutingDaemon):
         device would turn the node into an error.
         """
         live_devs = {iface.get_iname() for iface in node.interfaces}
+        entries = list(node.ipv4_routing_table) + list(
+            getattr(node, "ipv6_routing_table", [])
+        )
         return [
             RouteOperation(
                 action="del",
@@ -382,7 +420,7 @@ class StaticRoutingDaemon(RoutingDaemon):
                 gateway=entry.gateway or "",
                 device=entry.interface.get_iname(),
             )
-            for entry in node.ipv4_routing_table
+            for entry in entries
             if entry.interface.get_iname() in live_devs
         ]
 
@@ -406,6 +444,10 @@ class StaticRoutingDaemon(RoutingDaemon):
                 return
         node.ipv4_routing_table.clear()
         node.ipv4_previous_routing_table.clear()
+        if hasattr(node, "ipv6_routing_table"):
+            node.ipv6_routing_table.clear()
+        if hasattr(node, "ipv6_previous_routing_table"):
+            node.ipv6_previous_routing_table.clear()
 
     def _equalize_routing_tables(self) -> None:
         """Rotate current table to previous and clear current for all nodes.
@@ -420,7 +462,11 @@ class StaticRoutingDaemon(RoutingDaemon):
         ):
             if node.name not in self._failed_nodes:
                 node.ipv4_previous_routing_table = node.ipv4_routing_table
+                if hasattr(node, "ipv6_routing_table"):
+                    node.ipv6_previous_routing_table = node.ipv6_routing_table
             node.ipv4_routing_table = []
+            if hasattr(node, "ipv6_routing_table"):
+                node.ipv6_routing_table = []
 
     def _populate_from_file(self, gs_array, sat_array, gs_ifaces, sat_ifaces) -> None:
         """Populate routing tables from a precomputed JSON route file."""
@@ -554,10 +600,16 @@ class StaticRoutingDaemon(RoutingDaemon):
         """Execute a list of ip commands in a single batch on a container.
 
         Encodes the commands as base64 to avoid shell quoting issues, then
-        pipes them through ip -force -batch -.
+        pipes IPv4 lines through ``ip -force -batch -`` and IPv6 lines through
+        ``ip -6 -force -batch -``.
 
         Args:
-            device: A node object with a .container attribute.
+            device: A node supporting execute_command().
             lines: List of ip command strings (without the leading 'ip').
         """
-        device.execute_command(encode_ip_batch(lines), detach=False)
+        v4_lines = [line for line in lines if ":" not in line]
+        v6_lines = [line for line in lines if ":" in line]
+        if v4_lines:
+            device.execute_command(encode_ip_batch(v4_lines), detach=False)
+        if v6_lines:
+            device.execute_command(encode_ipv6_batch(v6_lines), detach=False)

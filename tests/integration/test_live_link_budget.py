@@ -172,7 +172,7 @@ def live_budget_topology(
     finally:
         if project_id is None:
             project_id = getattr(topology, "project_id", None)
-        teardown_live_topology(topology, live_env.docker, project_id)
+        teardown_live_topology(topology, live_env.server_address, project_id)
 
 
 def test_live_link_budget_initial_and_updated_capacities(

@@ -1,5 +1,7 @@
 import logging
 import math
+from dataclasses import dataclass
+from typing import Any
 
 from sat_com_model.models import Link as SatComLink
 
@@ -20,6 +22,11 @@ logger = logging.getLogger(__name__)
 # Default Ka-band frequencies for satellite-ground links (GHz)
 DEFAULT_DOWNLINK_FREQ_GHZ = 19.0
 DEFAULT_UPLINK_FREQ_GHZ = 29.0
+
+
+def _propagation_ms(distance_m: float) -> float:
+    """Round light travel time once to the nearest netem nanosecond."""
+    return round(distance_m * 1_000_000_000 / 299_792_458) / 1_000_000
 
 
 def validate_loss(loss: float) -> float:
@@ -61,6 +68,73 @@ def validate_admin_up(admin_up: bool) -> bool:
     if not isinstance(admin_up, bool):
         raise TypeError(f"Link.admin_up must be a bool, got {admin_up!r}")
     return admin_up
+
+
+@dataclass(frozen=True)
+class OpticalEndpointMetrics:
+    """Optical pointing and tracking metrics for one endpoint of an OISL."""
+
+    azimuth_deg: float | None = None
+    relative_azimuth_deg: float | None = None
+    elevation_deg: float | None = None
+    angular_velocity_deg_s: float | None = None
+    estimated_duration_s: float | None = None
+
+    def to_dict(self) -> dict[str, float]:
+        """Return a JSON-serializable dictionary omitting unset fields."""
+        result: dict[str, float] = {}
+        for field_name in (
+            "azimuth_deg",
+            "relative_azimuth_deg",
+            "elevation_deg",
+            "angular_velocity_deg_s",
+            "estimated_duration_s",
+        ):
+            value = getattr(self, field_name)
+            if value is not None:
+                result[field_name] = float(value)
+        return result
+
+
+@dataclass(frozen=True)
+class OpticalLinkMetrics:
+    """Pure-domain snapshot of optical inter-satellite link geometry and state."""
+
+    model: str | None = None
+    terminal_a_id: str | None = None
+    terminal_b_id: str | None = None
+    range_rate_km_s: float | None = None
+    los_min_altitude_km: float | None = None
+    source: OpticalEndpointMetrics | None = None
+    destination: OpticalEndpointMetrics | None = None
+
+    @property
+    def is_advanced(self) -> bool:
+        """Return True when computed under the ``advanced`` optical link model."""
+        return (self.model or "").lower() == "advanced"
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-serializable dictionary omitting unset fields."""
+        result: dict[str, Any] = {}
+        if self.model is not None:
+            result["model"] = self.model
+        if self.terminal_a_id is not None:
+            result["terminal_a_id"] = self.terminal_a_id
+        if self.terminal_b_id is not None:
+            result["terminal_b_id"] = self.terminal_b_id
+        if self.range_rate_km_s is not None:
+            result["range_rate_km_s"] = float(self.range_rate_km_s)
+        if self.los_min_altitude_km is not None:
+            result["los_min_altitude_km"] = float(self.los_min_altitude_km)
+        if self.source is not None:
+            source_dict = self.source.to_dict()
+            if source_dict:
+                result["source"] = source_dict
+        if self.destination is not None:
+            dest_dict = self.destination.to_dict()
+            if dest_dict:
+                result["destination"] = dest_dict
+        return result
 
 
 class Link:
@@ -109,7 +183,7 @@ class Link:
 
         self.peer_interfaces: list[Interface] = []
 
-        self.delay = int((self.distance / 299_792_458) * 1000)  # in ms, speed of light
+        self.delay = _propagation_ms(self.distance)
 
         # gRPC related flags
         self.to_update = False
@@ -120,6 +194,14 @@ class Link:
         # SatComTopology object
         self.satcom_object: SatComLink | None = None
 
+        # Optional telemetry metadata populated from sat_com_topology events
+        self.elevation_deg: float | None = None
+        self.estimated_duration_s: float | None = None
+        self.estimated_disconnection_time: Any = None
+        self.temporary_unavailable: bool = False
+        self.recovery_time: Any = None
+        self.optical_metrics: OpticalLinkMetrics | None = None
+
         # Network usage
         self.rx = 0
         self.tx = 0
@@ -128,22 +210,33 @@ class Link:
 
     # ------------------------------------------------------------------
 
-    def update_link_capacities(self) -> None:
+    @property
+    def has_optical_metrics(self) -> bool:
+        """Return True when this link carries ``advanced`` optical metrics."""
+        return self.optical_metrics is not None and self.optical_metrics.is_advanced
+
+    def update_link_capacities(self, *, elevation_deg: float | None = None) -> None:
         """A method that updates the link capacities based on the link budget if enabled."""
         if self.use_budget and self.type == "GroundStationLink":
-            self._compute_budget_capacity()
+            if elevation_deg is not None:
+                self._compute_budget_capacity(elevation_deg=elevation_deg)
+            else:
+                self._compute_budget_capacity()
         else:
             self.peer1_capacity = self.default_capacity_kbps
             self.peer2_capacity = self.default_capacity_kbps
 
-    def refresh_link_capacities(self) -> bool:
+    def refresh_link_capacities(self, *, elevation_deg: float | None = None) -> bool:
         """Recompute capacities and mark the link for update if they changed.
 
         Returns:
             True if either peer capacity changed.
         """
         before = (self.peer1_capacity, self.peer2_capacity)
-        self.update_link_capacities()
+        if elevation_deg is not None:
+            self.update_link_capacities(elevation_deg=elevation_deg)
+        else:
+            self.update_link_capacities()
         changed = (self.peer1_capacity, self.peer2_capacity) != before
         if changed:
             self.to_update = True
@@ -192,7 +285,7 @@ class Link:
             ),
         )
 
-    def _compute_budget_capacity(self) -> None:
+    def _compute_budget_capacity(self, *, elevation_deg: float | None = None) -> None:
         """Compute capacity for a *GroundStationLink* using the link budget.
 
         Downlink (SAT -> GS) is computed with a ModCodCapacityStrategy and
@@ -216,7 +309,11 @@ class Link:
             return
 
         try:
-            elevation = self._compute_elevation_angle(sat, gs)
+            elevation = (
+                float(elevation_deg)
+                if elevation_deg is not None
+                else self._compute_elevation_angle(sat, gs)
+            )
             gs_lat = float(gs.position["latitude"])
             gs_lon = float(gs.position["longitude"])
         except (KeyError, TypeError, ValueError) as exc:
@@ -388,24 +485,38 @@ class Link:
 
     # Sync helpers
 
-    def update_distance_and_delay(self, new_distance: float) -> None:
+    def update_distance_and_delay(
+        self, new_distance: float, *, elevation_deg: float | None = None
+    ) -> None:
         """Update distance and delay from an already-computed distance.
 
         Args:
             new_distance: New link distance in metres.
+            elevation_deg: Optional pre-computed elevation angle in degrees
+                (for example from a sat_com_topology event). When provided,
+                reused by link-budget capacity computation.
         """
-        new_delay = int((new_distance / 299_792_458) * 1000)  # ms, speed of light
+        new_delay = _propagation_ms(new_distance)
 
         # Keep the exact distance current even when the rounded delay does not
         # change; consumers such as routing and diagnostics need the precise
-        # value, not a value quantised to the millisecond delay bucket.
+        # value, not a value quantised to the nanosecond delay bucket.
         distance_changed = new_distance != self.distance
+        elevation_changed = (
+            elevation_deg is not None and elevation_deg != self.elevation_deg
+        )
         self.distance = new_distance
+        if elevation_deg is not None:
+            self.elevation_deg = float(elevation_deg)
         if new_delay != self.delay:
             self.delay = new_delay
             self.to_update = True
-        if distance_changed and self.use_budget and self.type == "GroundStationLink":
-            self.refresh_link_capacities()
+        if (
+            (distance_changed or elevation_changed)
+            and self.use_budget
+            and self.type == "GroundStationLink"
+        ):
+            self.refresh_link_capacities(elevation_deg=elevation_deg)
 
     def sync_distance_from_satcom_and_delay(self) -> None:
         """

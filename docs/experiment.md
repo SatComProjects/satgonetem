@@ -17,7 +17,7 @@ satgonetem run scenario.yaml --out runs/001
 satgonetem report runs/001
 ```
 
-- `doctor` checks Python, Docker, the GoNetEm endpoint, and bundled topology
+- `doctor` checks Python, GoNetEm `ServerGetVersion`, and bundled topology
   data. It exits non-zero when a prerequisite fails.
 - `summary` loads a topology without Docker and prints counts and link types.
 - `create` starts an interactive scenario shell and creates a file with a
@@ -94,17 +94,25 @@ name: generated-leo
 duration_s: 600
 tick_s: 1
 routing: static
+optical_link_model: advanced               # optional: basic (default) or advanced
+isl_strategy: intra-shell-static-connectivity  # or inter-shell-sso-priority
 shells:
   - identifier: LEO
     planes: 6
     satellites_per_plane: 11
     inclination_deg: 86.4
     revs_per_day: 14.35
-    pattern: star
+    pattern: delta
+    addressing_plan: FULL_MESH_WALKER_DELTA  # optional static addressing plan
 ground_stations:
   - {name: Berlin, latitude: 52.52, longitude: 13.405, elevation_km: 0.034}
   - {name: Paris, latitude: 48.8566, longitude: 2.3522, elevation_km: 0.035}
 ```
+
+A ready-to-use optical sample topology is bundled as
+`optical_test_topology.json` (6×11 Walker Delta with `advanced` optical ISLs).
+When `optical_metrics` is populated on a link, `MetricsCollector.sample()`
+includes an `"optical"` dictionary on that link entry.
 
 Generated stations are emulated as `Gnd<N>`, `Gnd<N+1>`, ... where `N` is the
 total satellite count.
@@ -177,10 +185,11 @@ collector never raises because a monitoring file is missing.
 
 ## Connectivity matrix
 
-`satgonetem.connectivity.build_connectivity_matrix(nodes)` pings every ordered
-pair and returns typed `ConnectivityResult` objects with reachability, packet
-loss, and RTT min/avg/max. `ConnectivityMatrix.to_dict()` and `to_json()`
-serialize the result for reports or CI. `TopologyManager.connectivity_matrix()`
+`satgonetem.connectivity.build_connectivity_matrix(nodes, ip_version=4)` pings
+every ordered pair (over IPv4 or IPv6 when `ip_version=6`) and returns typed
+`ConnectivityResult` objects with reachability, packet loss, and RTT
+min/avg/max. `ConnectivityMatrix.to_dict()` and `to_json()` serialize the
+result for reports or CI. `TopologyManager.connectivity_matrix(ip_version=4)`
 is the convenience wrapper for the current addressable nodes.
 
 `test_connectivity()` remains as a printing wrapper for compatibility. It is
@@ -189,7 +198,10 @@ unbounded by default so the legacy API keeps working for large topologies; pass
 
 ## Known limitations
 
-- IPv6 is addressing-only; IPv6 routing and traffic are not implemented.
+- IPv6 routing is supported by `static`, `dynamic-ospf` (OSPFv3), and
+  `dynamic-isis` (IPv6 IS-IS), and IPv6 traffic is supported by `ping` and
+  `iperf3` (`ip_version: 6`). `sr-mpls`, `iperf2`, and `hping3` remain
+  IPv4-only.
 - The scenario runner does not yet use `FlowScheduler`'s shared `t0`; traffic
   therefore requires `tick_s=1` and real-time pacing.
 - No deterministic seed/replay, pause/resume, or Prometheus endpoint yet.
@@ -214,9 +226,10 @@ focus the command bar, or F6 to switch between experiment and health panes.
 
 The health pane shows the run phase, latest link counts, GoNetEm-reported
 running nodes and interface state, address application, and routing
-initialization. During a live run use `/node Sat0` for a one-time Docker
-check of a node's container state, installed addresses, and IPv4 routes.
-This check requires the Docker CLI and the `ip` command in the container.
+initialization. During a live run use `/node Sat0` for a one-time check of
+GoNetEm node state, installed addresses and IPv4 routes. Running nodes
+must have the `ip` command available. Inspection uses `ProjectGetStatus`
+and `NodeRun` through the active project.
 Observation ages reflect when the values were read. Routing initialization
 indicates that setup returned successfully. Use installed-route inspection
 or the connectivity results to check forwarding separately.

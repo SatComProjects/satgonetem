@@ -42,8 +42,8 @@ def _node_status(detail: dict[str, Any]) -> list[str]:
     lines = ["", f"Node  {detail['node']} · {_age(float(detail['observed_at']))}"]
     if "error" in detail:
         return [*lines, f"Inspection unavailable  {detail['error']}"]
-    lines.append(f"Docker state  {detail['docker_state']}")
-    if detail["docker_state"] == "running":
+    lines.append(f"GoNetEm state  {detail['node_state']}")
+    if detail["node_state"] == "running":
         lines.extend(
             (
                 "",

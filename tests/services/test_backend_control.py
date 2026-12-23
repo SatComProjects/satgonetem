@@ -85,10 +85,10 @@ def _link_with_interfaces():
 # restart_node
 
 
-def test_restart_node_calls_backend_and_clears_container_state():
+def test_restart_node_calls_backend_and_preserves_project_binding():
     node = make_satellite("Sat0")
-    node.container = "container-handle"
-    node.container_pid = 4321
+    node.grpc_client = client = object()
+    node.project_id = "prj"
     launcher = SimpleNamespace(restart_node=MagicMock())
     host = _ControlHost(launcher)
     host.satellites[node.id] = node
@@ -96,14 +96,14 @@ def test_restart_node_calls_backend_and_clears_container_state():
     host.restart_node("Sat0")
 
     launcher.restart_node.assert_called_once_with("Sat0")
-    assert node.container is None
-    assert node.container_pid is None
+    assert node.grpc_client is client
+    assert node.project_id == "prj"
 
 
-def test_restart_node_clears_container_state_when_rpc_fails():
+def test_restart_node_preserves_project_binding_when_rpc_fails():
     node = make_satellite("Sat0")
-    node.container = "container-handle"
-    node.container_pid = 4321
+    node.grpc_client = client = object()
+    node.project_id = "prj"
     launcher = SimpleNamespace(
         restart_node=MagicMock(side_effect=RuntimeError("restart failed"))
     )
@@ -113,8 +113,8 @@ def test_restart_node_clears_container_state_when_rpc_fails():
     with pytest.raises(RuntimeError, match="restart failed"):
         host.restart_node("Sat0")
 
-    assert node.container is None
-    assert node.container_pid is None
+    assert node.grpc_client is client
+    assert node.project_id == "prj"
 
 
 def test_restart_node_rejects_unknown_node_before_rpc():
@@ -577,3 +577,25 @@ def test_set_link_state_refreshes_routes_after_committing_admin_state():
     host.set_link_state(link, True)
 
     assert admin_states == [False, True]
+
+
+def test_inspect_node_uses_current_project_and_deadlines():
+    host = _ControlHost()
+    node = host.add_satellite()
+    node.grpc_client = MagicMock()
+    node.project_id = "current"
+    project = {"id": "previous", "nodes": [{"name": "Sat0", "running": True}]}
+    with pytest.raises(ValueError, match="project changed"):
+        host.inspect_node(project, "Sat0")
+    node.grpc_client.NodeRun.assert_not_called()
+    project["id"] = "current"
+    node.grpc_client.NodeRun.side_effect = [
+        netem_pb2.NodeRunResponse(stdout=b"eth0 UP"),
+        netem_pb2.NodeRunResponse(stdout=b"default dev eth0"),
+    ]
+    assert host.inspect_node(project, "Sat0")["ipv4_routes"] == "default dev eth0"
+    calls = node.grpc_client.NodeRun.call_args_list
+    assert len(calls) == 2
+    for call in calls:
+        assert call.args[0].prjId == "current" and call.args[0].node == "Sat0"
+        assert call.kwargs == {"timeout": 2.0}

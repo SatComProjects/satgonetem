@@ -80,8 +80,7 @@ assert node.id == 7
 | `loopback` | `Interface("lo", iface_type="lo")`, assigned a `/32` by the address plan |
 | `ipv4_routing_table` | `RoutingEntry` objects installed by the routing daemon |
 | `ipv4_previous_routing_table` | Previous table used for diffing |
-| `container` | Container handle attached by the launcher; accessed through `ContainerRuntime` |
-| `container_pid` | Container PID used for netns operations |
+| `is_attached` | True when the node has a gRPC client and a nonempty project ID |
 | `grpc_client`, `project_id` | GoNetEm `NodeRun` context |
 | `image` | Container image override |
 | `antenna` | Optional `link_budget.antenna.Antenna` |
@@ -104,19 +103,14 @@ assert iface.get_iname() == "eth1"
 `peer.name` matches `<peer.name>.<self.id>`. It logs a warning if no match is
 found and never raises for a missing interface.
 
-`create_dummy_interface(name)` and `connect_to(peer, ...)` resolve container
-PIDs and delegate namespace/veth work to the injected `NetworkNamespace`
-adapter. Tests can replace `node.network_namespace`; the defaults use `setns`
-and pyroute2.
+`create_dummy_interface(name)` creates and enables the interface through
+`NodeRun`. Explicit `connect_to(peer, ...)` veth wiring requires local Linux
+namespaces and the `hil` extra. Its PID resolver and namespace adapter are injectable.
 
 ### Command execution
 
-`execute_command()` has two paths:
-
-1. **GoNetEm gRPC `NodeRun`** when `node.grpc_client` is set, the command is
-   not detached, and `use_docker_cli=False`.
-2. **`ContainerRuntime.exec`** otherwise (including every detached command);
-   the default adapter uses docker-py `exec_run`.
+`execute_command()` accepts shell text or an argument list. All commands go
+through GoNetEm `NodeRun`. Use `timeout_s` for a per-call deadline.
 
 ```python
 stdout = node.execute_command("ip -brief address")
@@ -125,12 +119,12 @@ node.execute_command("tcpdump -i eth0 -w /tmp/dump.pcap", detach=True)
 
 `ok_exit_codes` lets tools that return non-zero on a normal run (for example
 `ping` with no replies) avoid raising. Detached commands always return `""`.
-If `NodeRun` reports `UNIMPLEMENTED`, execution transparently falls back to
-Docker.
+Detached execution launches `nohup` with standard streams redirected. Success
+confirms the shell launch only. RPC errors propagate, including `UNIMPLEMENTED`.
 
-`execute_command_docker()` remains public as the explicit Docker-only path.
-`node.container_runtime` and `node.network_namespace` are injectable test
-seams; no Docker or pyroute2 imports remain in `models/node.py`.
+Use `node.is_attached` for readiness and `node.image` for the configured image.
+The Docker handle, PID, `execute_command_docker()` and `use_docker_cli` have
+been removed. Use project status to check whether a node is running.
 
 ### Address application
 
@@ -266,7 +260,7 @@ link = Link(
     type="GroundStationLink",
     default_capacity_kbps=100_000,
 )
-assert link.delay == 4            # int(distance / c * 1000)
+assert link.delay == 4.002769
 ```
 
 ### Constructor arguments
@@ -276,7 +270,7 @@ assert link.delay == 4            # int(distance / c * 1000)
 | `source`, `target` | required | Endpoint nodes |
 | `distance` | required | Distance in **metres** |
 | `type` | required | `InterSatelliteLink`, `GroundStationLink`, or `GroundObjectLink` |
-| `direction` | `""` | Optional ISL direction metadata |
+| `direction` | `""` | Optional ISL direction metadata (`Orbital`, `Adjacent`, `InterShell`, `Undefined`) |
 | `is_active` | `True` | Whether the link is currently usable |
 | `default_capacity_kbps` | `1000` | Fallback capacity per peer |
 | `use_budget` | `False` | Compute GSL capacity from the link budget |
@@ -289,19 +283,33 @@ assert link.delay == 4            # int(distance / c * 1000)
 
 ### Delay and distance
 
-`delay` is an integer number of milliseconds:
+`delay` is measured in milliseconds and rounded to the nearest nanosecond.
 
 ```text
-delay_ms = int(distance_m / 299_792_458 * 1000)
+delay_ms = round(distance_m * 1_000_000_000 / 299_792_458) / 1_000_000
 ```
 
-Because it is truncated, two distances within the same millisecond produce
-the same `delay`. `distance` itself remains the precise value and is what
-routing weights use.
+Routing weights use the original distance in metres.
 
 `update_distance_and_delay(new_distance)` recomputes the delay and sets
-`to_update` when the millisecond value changes. It also refreshes budget-based
+`to_update` when the nanosecond value changes. It also refreshes budget-based
 capacity when the distance of a ground-station link changes.
+
+### Optical ISL metrics
+
+For `InterSatelliteLink` instances synced from `sat_com_topology` v5, `Link`
+exposes pure-domain optical metadata without importing `sat_com_application`:
+
+- `optical_metrics: OpticalLinkMetrics | None` — `model` (`"basic"` or
+  `"advanced"`), `terminal_a_id`, `terminal_b_id`, `range_rate_km_s`,
+  `los_min_altitude_km`, and per-endpoint `OpticalEndpointMetrics`
+  (`azimuth_deg`, `relative_azimuth_deg`, `elevation_deg`,
+  `angular_velocity_deg_s`, `estimated_duration_s`).
+- `has_optical_metrics: bool` — `True` when `optical_metrics` was computed
+  under the `"advanced"` model.
+- `temporary_unavailable: bool` and `recovery_time` — tracks temporary optical
+  link outages during upstream grace windows; when `True`, `is_active` becomes
+  `False` until recovery.
 
 `sync_distance_from_satcom_and_delay()` recomputes the distance from the two
 node positions with `distance_3d_km()` and then delegates to

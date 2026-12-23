@@ -1,6 +1,6 @@
 """Tests for GoNetEmLauncher project-scoped container cleanup."""
 
-import subprocess
+import logging
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -13,10 +13,6 @@ from satgonetem.launchers.gonetem_launcher import (
     _tbf_qos,
 )
 from satgonetem.proto import netem_pb2
-
-
-def _completed(command, returncode=0, stdout="", stderr=""):
-    return subprocess.CompletedProcess(command, returncode, stdout, stderr)
 
 
 class FakeLink:
@@ -57,7 +53,7 @@ def topology_with_hil():
 
 
 @pytest.fixture
-def launcher():
+def launcher(monkeypatch):
     instance = GoNetEmLauncher(
         topology_manager=MagicMock(),
         server_address="localhost:10110",
@@ -66,64 +62,26 @@ def launcher():
     instance._client = MagicMock()
     instance._request = SimpleNamespace(id="abc123")
     instance._channel = MagicMock()
-    instance._command_runner = MagicMock()
+    from satgonetem.ports import default_runner
+
+    monkeypatch.setattr(
+        default_runner,
+        "run",
+        MagicMock(side_effect=AssertionError("unexpected host command")),
+    )
     return instance
 
 
-def test_parse_project_containers_matches_exact_prefix():
-    stdout = (
-        "id1\tntmabc123.Sat0\n"
-        "id2\tntmabc123.Controller\n"
-        "id3\tntmabcdef.Sat0\n"
-        "id4\tother-ntmabc123\n"
-    )
-
-    assert GoNetEmLauncher._parse_project_containers(stdout, "abc123") == ["id1", "id2"]
-
-
-def test_force_close_only_stops_and_removes_scoped_containers(launcher):
-    ps_result = _completed(
-        ["docker", "ps"],
-        stdout=(
-            "id1\tntmabc123.Sat0\n"
-            "id2\tntmabc123.Gnd0\n"
-            "id3\tntmabcdef.Sat0\n"
-            "id4\tunrelated-ntm-container\n"
-        ),
-    )
-    docker_calls = []
-
-    def fake_run(command, **kwargs):
-        if command[:3] == ["docker", "ps", "-a"]:
-            return ps_result
-        docker_calls.append(command)
-        return _completed(command)
-
-    client = launcher._client
-    channel = launcher._channel
-
-    mock_run = launcher._command_runner.run
-    mock_run.side_effect = fake_run
-    launcher.force_close_project()
-
-    ps_command = mock_run.call_args_list[0].args[0]
-    assert ps_command == ["docker", "ps", "-a", "--format", "{{.ID}}\t{{.Names}}"]
-    assert "name=ntm" not in ps_command
-
-    assert ["docker", "stop", "-t", "0", "id1"] in docker_calls
-    assert ["docker", "stop", "-t", "0", "id2"] in docker_calls
-    assert ["docker", "rm", "id1"] in docker_calls
-    assert ["docker", "rm", "id2"] in docker_calls
-    assert all(
-        "id3" not in command and "id4" not in command for command in docker_calls
-    )
-
+def test_force_close_only_closes_active_project(launcher):
+    request = launcher._request
+    client, channel = launcher._client, launcher._channel
+    assert launcher.force_close_project()
     client.ProjectClose.assert_called_once_with(
-        launcher._request, timeout=FORCE_CLOSE_TIMEOUT_SECONDS
+        request, timeout=FORCE_CLOSE_TIMEOUT_SECONDS
     )
+    client.ServerCleanContainers.assert_not_called()
     channel.close.assert_called_once()
-    assert launcher._client is None
-    assert launcher._channel is None
+    assert launcher._client is launcher._channel is launcher._request is None
 
 
 def test_force_close_skips_docker_when_project_id_is_empty(launcher):
@@ -131,64 +89,50 @@ def test_force_close_skips_docker_when_project_id_is_empty(launcher):
     client = launcher._client
     channel = launcher._channel
 
-    mock_run = launcher._command_runner.run
     assert launcher.force_close_project() is False
 
-    mock_run.assert_not_called()
+    client.ServerCleanContainers.assert_not_called()
     client.ProjectClose.assert_not_called()
     channel.close.assert_called_once()
 
 
-def test_force_close_cleans_containers_without_a_client(launcher):
-    """A raised ProjectClose leaves no client; Docker cleanup must still run."""
-    launcher._client = None
-    launcher._request = SimpleNamespace(id="abc123")
-    ps_result = _completed(["docker", "ps"], stdout="id1\tntmabc123.Sat0\n")
-    docker_calls = []
-
-    def fake_run(command, **kwargs):
-        if command[:3] == ["docker", "ps", "-a"]:
-            return ps_result
-        docker_calls.append(command)
-        return _completed(command)
-
-    launcher._command_runner.run.side_effect = fake_run
-    connection = launcher._connection = MagicMock()
-
-    assert launcher.force_close_project() is True
-
-    assert ["docker", "stop", "-t", "0", "id1"] in docker_calls
-    assert ["docker", "rm", "id1"] in docker_calls
+def test_force_close_reconnects_after_failed_close(launcher):
+    launcher._client.ProjectClose.side_effect = RuntimeError("lost connection")
+    with pytest.raises(RuntimeError, match="lost connection"):
+        launcher.close_project()
+    request = launcher._request
+    launcher._client_factory = MagicMock()
+    connection = launcher._client_factory.connect.return_value
+    assert launcher.force_close_project()
+    connection.client.ProjectClose.assert_called_once_with(
+        request, timeout=FORCE_CLOSE_TIMEOUT_SECONDS
+    )
     connection.close.assert_called_once()
-    assert launcher._connection is None
-    assert launcher._client is None
 
 
 def test_force_close_reports_true_when_there_is_nothing_to_clean(launcher):
     launcher._client = None
     launcher._request = None
-    launcher._command_runner = MagicMock()
     connection = launcher._connection = MagicMock()
 
     assert launcher.force_close_project() is True
 
-    launcher._command_runner.run.assert_not_called()
     connection.close.assert_called_once()
 
 
-def test_force_close_still_closes_project_when_docker_ps_fails(launcher):
-    ps_result = _completed(["docker", "ps"], returncode=1, stderr="docker unavailable")
-    client = launcher._client
-    channel = launcher._channel
+def test_force_close_accepts_incomplete_progress_on_clean_stream(launcher, caplog):
+    client, channel, request = launcher._client, launcher._channel, launcher._request
+    client.ProjectClose.return_value = [netem_pb2.ProjectCloseMsg(total=2)]
 
-    mock_run = launcher._command_runner.run
-    mock_run.return_value = ps_result
-    assert launcher.force_close_project() is False
+    with caplog.at_level(logging.WARNING):
+        assert launcher.force_close_project()
 
-    assert mock_run.call_count == 1
+    assert "ProjectClose progress incomplete: reported 0 of 2 node(s)" in caplog.text
+    assert launcher._client is launcher._channel is launcher._request is None
     client.ProjectClose.assert_called_once_with(
-        launcher._request, timeout=FORCE_CLOSE_TIMEOUT_SECONDS
+        request, timeout=FORCE_CLOSE_TIMEOUT_SECONDS
     )
+    client.ServerCleanContainers.assert_not_called()
     channel.close.assert_called_once()
 
 
@@ -220,7 +164,6 @@ def test_start_containers_topology_failure_raises_and_cleans_up(launcher, tmp_pa
     with (
         patch.object(launcher, "_get_client", return_value=client),
         patch.object(launcher, "generate_project", return_value=str(project_file)),
-        patch.object(launcher, "_list_project_containers", return_value=[]),
     ):
         with pytest.raises(RuntimeError, match="TopologyRun failed"):
             launcher.start_containers([])
@@ -253,25 +196,6 @@ def test_start_containers_rejects_empty_project_id_and_cleans_up(launcher, tmp_p
     channel.close.assert_called_once()
     assert not project_file.exists()
     assert launcher._request is None
-
-
-def test_force_close_attempts_remove_even_when_stop_fails(launcher):
-    ps_result = _completed(["docker", "ps"], stdout="id1\tntmabc123.Sat0\n")
-    docker_calls = []
-
-    def fake_run(command, **kwargs):
-        if command[:3] == ["docker", "ps", "-a"]:
-            return ps_result
-        docker_calls.append(command)
-        if command[1] == "stop":
-            return _completed(command, returncode=1, stderr="stop failed")
-        return _completed(command)
-
-    launcher._command_runner.run.side_effect = fake_run
-    assert launcher.force_close_project() is False
-
-    assert ["docker", "stop", "-t", "0", "id1"] in docker_calls
-    assert ["docker", "rm", "id1"] in docker_calls
 
 
 def test_topology_omits_hil_nodes_and_links(topology_with_hil):
@@ -493,6 +417,13 @@ def test_link_request_includes_corrected_tbf_values(launcher):
     assert request.link.peer1qos.buffer == pytest.approx(2.6112)
     assert request.link.peer2qos.burst == 2014
 
+    link.delay = 0.123457
+    request = launcher._link_request(link)
+    for qos in (request.link.peer1qos, request.link.peer2qos):
+        assert qos.delay_ns == 123457
+        assert qos.delay == 1
+        assert qos.buffer == pytest.approx(1 + 2014 * 8 / (1000 * link.delay))
+
 
 def test_link_request_includes_configured_queue_length(launcher):
     launcher.netem_limit = 5000
@@ -608,22 +539,9 @@ def test_get_client_uses_injected_grpc_factory():
     assert launcher._connection is connection
 
 
-def test_attach_containers_uses_injected_container_runtime():
-    runtime = MagicMock()
-    container = SimpleNamespace(attrs={"State": {"Pid": "4321"}})
-    runtime.get.return_value = container
-    node = SimpleNamespace(name="Sat0", container=None, container_pid=None)
-
-    launcher = GoNetEmLauncher(
-        topology_manager=MagicMock(),
-        server_address="localhost:10110",
-        project_name="test-project",
-        container_runtime=runtime,
-    )
+def test_attach_containers_uses_project_client(launcher):
+    node = SimpleNamespace(name="Sat0")
     launcher._attach_containers([node], "project-1")
-
-    runtime.get.assert_called_once_with("ntmproject-1.Sat0")
-    assert node.container is container
-    assert node.container_pid == 4321
-    assert node.grpc_client is launcher._client
-    assert node.project_id == "project-1"
+    assert vars(node) == dict(
+        name="Sat0", grpc_client=launcher._client, project_id="project-1"
+    )

@@ -75,7 +75,7 @@ def scale_topology(live_env: LiveEnvironment) -> Iterator[TopologyManager]:
     finally:
         if project_id is None:
             project_id = getattr(topology, "project_id", None)
-        teardown_live_topology(topology, live_env.docker, project_id)
+        teardown_live_topology(topology, live_env.server_address, project_id)
 
 
 def _warm_up(topology: TopologyManager, pairs: list[tuple]) -> None:

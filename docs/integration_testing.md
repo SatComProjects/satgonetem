@@ -10,7 +10,7 @@ The contract for this tier is [Spec 0012](specs/0012-live-integration-tier.md).
 
 | Module | Marker | Coverage |
 |---|---|---|
-| `test_live_smoke.py` | `integration` | GoNetEm version and images, three-node start, containers/PIDs, planned IPv4 addresses, static routes, GSL+ISL pings |
+| `test_live_smoke.py` | `integration` | GoNetEm version, three-node start, project status and NodeRun inspection, planned IPv4 addresses, static routes, GSL+ISL pings |
 | `test_live_qos.py` | `integration` | Live `tc` TBF+netem state, `set_link_impairment`, `set_link_state` on both endpoints |
 | `test_live_link_budget.py` | `integration` | Live container TBF rates for 5G NR link budget initially, after reconfiguration, and across `update_simulation()` |
 | `test_live_scale.py` | `integration`, `slow` | 3x3 Walker constellation with all 20 directed ground-station pings |
@@ -29,30 +29,15 @@ containers.
 Run on Linux from the repository root with the locked environment:
 
 - Python 3.10–3.14 through `uv`.
-- A reachable Docker daemon. The current user must be able to use the Docker
-  socket (usually membership in the `docker` group); root is not required for
-  the smoke, QoS, or scale modules.
-- A GoNetEm 0.9.x `gonetem-server` listening on `localhost:10110`, which matches
-  the `NetworkConfig.gonetem_server` default.
-- Required images:
-
-  ```bash
-  docker pull jariassuarez/sgnt:satellite
-  docker pull jariassuarez/sgnt:ground-station
-  docker pull alpine:3.20
-  ```
-
-- `ip` and `tc` on the host `PATH` (iproute2), used by the environment check
-  and by assertions through `node.execute_command`. The root test also needs
-  `nsenter` (util-linux).
-- No other GoNetEm project should be running on the host while the tier runs:
-  module topologies use unique project names, but a shared server and a shared
-  Docker daemon are still global state.
-
-The session fixture reports **every** failed prerequisite in one message,
-including the exact remediation commands. It never skips.
+- A GoNetEm server listening on `localhost:10110` with the satellite and
+  ground-station images available on its daemon. The node images need `ip`
+  and `tc`. The client checks connectivity with `ServerGetVersion`.
+- Smoke, QoS and scale tests require no client Docker socket or root access.
 
 ### Root-only prerequisites
+
+Install the `hil` extra, provide a local Docker daemon with `alpine:3.20`,
+and install `ip` and `nsenter` on the host.
 
 `test_live_root_netns.py` calls `setns` and creates a veth pair, so the process
 needs effective `CAP_NET_ADMIN` and `CAP_SYS_ADMIN` (normally root). Run it
@@ -128,37 +113,20 @@ step runs with `if: always()` so a failed startup does not strand containers.
 
 ## Cleanup and troubleshooting
 
-GoNetEm names project containers `ntm<project_id>.<node>`. Tests assert and
-clean up with that exact prefix, never a bare `ntm` match:
-
-```bash
-# Inspect leftovers (all projects)
-docker ps -a --format '{{.Names}}' | grep -E '^ntm'
-
-# After a test run, this must be empty
-docker ps -a --format '{{.Names}}' | grep -E '^ntm'
-```
-
-Each module-scoped topology fixture tears down in `try/finally`:
-
-1. `stop_gonetem()` is attempted.
-2. If it raises, `force_stop_gonetem()` is attempted.
-3. The exact `ntm<project_id>` prefix is swept and every remaining container is
-   force-removed.
-4. Every stop, list, and removal failure is recorded and raised at the end of
-   teardown. Cleanup errors are never swallowed.
+Fixtures close the test project in a `finally` block, retry a failed stop
+with `force_stop_gonetem()`, then check `ProjectGetMany` for the exact ID.
+A surviving project fails teardown. Check the server logs for orphaned
+containers if the daemon itself failed.
 
 Common failures:
 
 | Symptom | Action |
 |---|---|
-| Prerequisite report lists Docker | Start Docker and grant socket access (docker group) |
 | Prerequisite report lists `ServerGetVersion` | Start `gonetem-server` on `localhost:10110` |
-| Prerequisite report lists an image | Run the `docker pull` commands above |
-| `static routing initialisation failed` | Check GoNetEm server logs and container startup; the fixture reports leftover containers during teardown |
+| `static routing initialisation failed` | Check GoNetEm server logs and container startup; the fixture reports leftover projects during teardown |
 | `ping ... did not finish` | Check the ping result and `tc qdisc show`; deadlines are generous but a stranded container blocks replies |
 | Root test fails with `sudo -E ...` | Run the exact command from the failure as a user with the required capabilities |
-| Cleanup error names containers | `docker rm -f` those exact `ntm<id>.*` names; report the project id from the failure |
+| Project survived teardown | Check the server and close the named project ID |
 
 ## Why skips are forbidden
 

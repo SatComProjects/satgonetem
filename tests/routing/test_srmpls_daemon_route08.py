@@ -42,7 +42,7 @@ class _RecordingNode:
     def __init__(self, node_id, name, *, fail=False):
         self.id = node_id
         self.name = name
-        self.container = object()
+        self.is_attached = True
         self.interfaces = []
         self.commands = []
         self._fail = fail
@@ -142,7 +142,8 @@ def test_failed_apply_batch_does_not_commit_cache():
 def _update_daemon(*, fail):
     source = GroundStation("Gnd1")
     destination = GroundStation("Gnd2")
-    source.container = object()
+    source.grpc_client = object()
+    source.project_id = "prj"
     destination.loopback.ipv4 = "10.0.0.2"
 
     interface = SimpleNamespace(

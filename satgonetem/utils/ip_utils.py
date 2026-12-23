@@ -1,3 +1,4 @@
+import ipaddress
 from functools import lru_cache
 
 import numpy as np
@@ -88,3 +89,28 @@ class IPUtils:
             f"{(ip_int >> 8) & 0xFF}."
             f"{ip_int & 0xFF}"
         )
+
+    @staticmethod
+    @lru_cache(maxsize=4096)
+    def is_valid_ipv6(ip: str) -> bool:
+        """Check if the given string is a valid IPv6 address."""
+        if not isinstance(ip, str) or not ip:
+            return False
+        try:
+            ipaddress.IPv6Address(ip)
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    @lru_cache(maxsize=4096)
+    def summarize_ipv6_address(ip_address: str, prefix: int) -> str:
+        """Summarize an IPv6 address with a given prefix length."""
+        if not (0 <= prefix <= 128):
+            raise ValueError("Prefix must be between 0 and 128.")
+        try:
+            addr = ipaddress.IPv6Address(ip_address)
+        except ValueError as exc:
+            raise ValueError("Invalid IPv6 address.") from exc
+        network = ipaddress.IPv6Network(f"{addr}/{prefix}", strict=False)
+        return str(network.network_address)

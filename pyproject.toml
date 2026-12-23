@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "satgonetem"
-version = "0.5.2"
+version = "0.6.0"
 description = "SatGoNetem - Satellite Network Emulation Tool"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -24,12 +24,13 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
-    "docker>=7.1.0",
     "grpcio>=1.80.0",
     "matplotlib>=3.10.0",
     "networkx>=3.4.0",
     "numpy>=2.2.0",
-    "Pillow>=11.2.0",
+    # Replace the upstream GHSA-rr9w-vmjp-9cg9 fix with a patched release when available.
+    "Pillow>=11.2.0; python_version < '3.11'",
+    "Pillow @ git+https://github.com/python-pillow/Pillow.git@f1d7ae17507a9131ee5f7599dd045a6ef4d40e08 ; python_version >= '3.11'",
     "protobuf>=6.31.1",
     "PyYAML>=6.0.0",
     "sgp4>=2.23",
@@ -42,12 +43,13 @@ dependencies = [
     "astropy>=6.1.7",
     "pyroute2>=0.7.0",
     "yaspin>=3.0.0",
-    "sat_com_topology @ git+https://github.com/SatComProjects/satComTopology.git@e263872f70c9f101be0225a73a048118ff103fd7",
+    "sat_com_topology @ git+https://github.com/SatComProjects/satComTopology.git@2aaef29b604a1cc1d0a373e21557d2807ec2234a",
     "igraph>=1.0.0",
     "itur>=0.4.0",
 ]
 
 [project.optional-dependencies]
+hil = ["docker>=7.1.0"]
 tui = ["textual>=8.2.8,<9"]
 extra = [
     "itur>=0.4.0",

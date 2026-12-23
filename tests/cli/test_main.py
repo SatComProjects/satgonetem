@@ -50,7 +50,7 @@ def test_summary_works_offline(capsys):
 def test_doctor_reports_checks(monkeypatch, capsys):
     checks = [
         DoctorCheck("python", True, "3.14"),
-        DoctorCheck("docker", False, "not available"),
+        DoctorCheck("gonetem", False, "not available"),
     ]
     monkeypatch.setattr(cli, "doctor_checks", lambda server: checks)
     assert main(["doctor", "--json"]) == 1
@@ -266,28 +266,26 @@ def test_check_server_rejects_out_of_range_ports_without_crashing(addr):
     assert "port" in check.detail.lower() or "invalid" in check.detail.lower()
 
 
-def test_check_server_strips_brackets_for_ipv6_literal(monkeypatch):
-    import socket
+def test_doctor_checks_grpc_ipv6(monkeypatch):
+    from unittest.mock import MagicMock
 
-    from satgonetem.cli.main import _check_server
+    from satgonetem.cli.main import doctor_checks
+    from satgonetem.ports import GoNetEmGrpcClientFactory
 
-    seen = []
-
-    class _DummySock:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-    def fake_connect(addr, timeout=None):
-        seen.append(addr)
-        return _DummySock()
-
-    monkeypatch.setattr(socket, "create_connection", fake_connect)
-    check = _check_server("[::1]:10110")
-    assert check.ok is True
-    assert seen == [("::1", 10110)]
+    connect = MagicMock()
+    monkeypatch.setattr(GoNetEmGrpcClientFactory, "connect", connect)
+    connection = connect.return_value
+    response = connection.client.ServerGetVersion.return_value
+    response.status.code = 0
+    response.version = "1.0"
+    checks = doctor_checks("[::1]:10110")
+    assert all(check.ok for check in checks)
+    connect.assert_called_once_with("[::1]:10110")
+    assert connection.client.ServerGetVersion.call_args.kwargs == {"timeout": 2}
+    connection.close.assert_called_once()
+    response.status.code = 1
+    response.status.error = "failed"
+    assert not next(c for c in doctor_checks() if c.name == "gonetem").ok
 
 
 def test_tui_parser_passes_optional_scenario():

@@ -32,6 +32,8 @@ class StaticRoutePlanner:
         # route did not move instead of rebuilding all tables from scratch.
         self._source_signatures: dict[int, list] = {}
         self._entry_cache: dict[int, dict[int, RoutingEntry]] = {}
+        self._ipv6_source_signatures: dict[int, list] = {}
+        self._ipv6_entry_cache: dict[int, dict[int, RoutingEntry]] = {}
         # Source names whose last route install failed. Their unchanged
         # signatures must not be served from the cache, otherwise the diff
         # would emit zero operations and the failed install would never retry.
@@ -55,11 +57,19 @@ class StaticRoutePlanner:
         """Drop every cached signature and route entry."""
         self._source_signatures.clear()
         self._entry_cache.clear()
+        self._ipv6_source_signatures.clear()
+        self._ipv6_entry_cache.clear()
 
     def forget_source(self, src_id: int) -> None:
         """Drop the cached signature and entries for one source node."""
         self._source_signatures.pop(src_id, None)
         self._entry_cache.pop(src_id, None)
+        self._ipv6_source_signatures.pop(src_id, None)
+        self._ipv6_entry_cache.pop(src_id, None)
+
+    def _ipv6_enabled(self) -> bool:
+        """Return whether the topology has dual-stack IPv6 enabled."""
+        return getattr(self._topology, "ipv6_enabled", False) is True
 
     def populate_tables(self, gc_disabled, load_routes) -> None:
         """Populate IPv4 routing tables for all ground stations and satellites.
@@ -102,6 +112,8 @@ class StaticRoutePlanner:
         # state that could otherwise leak into a later update.
         self._source_signatures.clear()
         self._entry_cache.clear()
+        self._ipv6_source_signatures.clear()
+        self._ipv6_entry_cache.clear()
         len_path = load_routes()
         addressable_sats = [sat for sat in sat_array if sat.is_addressable()]
         dst_array = gs_array + addressable_sats
@@ -205,6 +217,8 @@ class StaticRoutePlanner:
         signature: list,
         loopback_ips: dict[int, str],
         prefix: int,
+        *,
+        protocol: str = "ipv4",
     ) -> None:
         """Install or reuse the routes originating from one node.
 
@@ -213,17 +227,25 @@ class StaticRoutePlanner:
         A source whose last install failed always rebuilds its table so the
         next diff re-emits every route.
         """
-        old_entries = self._entry_cache.get(src_id)
+        is_v6 = protocol == "ipv6"
+        entry_cache = self._ipv6_entry_cache if is_v6 else self._entry_cache
+        sig_cache = self._ipv6_source_signatures if is_v6 else self._source_signatures
+        table_attr = "ipv6_routing_table" if is_v6 else "ipv4_routing_table"
+        prev_attr = (
+            "ipv6_previous_routing_table" if is_v6 else "ipv4_previous_routing_table"
+        )
+
+        old_entries = entry_cache.get(src_id)
         if (
-            signature == self._source_signatures.get(src_id)
+            signature == sig_cache.get(src_id)
             and old_entries is not None
             and src_name not in self._failed_source_names
         ):
             cached_table = [
                 old_entries[dst_id] for dst_id in dst_ids if dst_id in old_entries
             ]
-            node.ipv4_routing_table = cached_table
-            node.ipv4_previous_routing_table = cached_table
+            setattr(node, table_attr, cached_table)
+            setattr(node, prev_attr, cached_table)
             return
 
         cached_entries = old_entries or {}
@@ -245,6 +267,7 @@ class StaticRoutePlanner:
                 or entry.source_node != src_name
                 or entry.source != src_loopback
                 or entry.prefix != prefix
+                or getattr(entry, "protocol", "ipv4") != protocol
             ):
                 entry = RoutingEntry.from_validated(
                     destination=destination,
@@ -254,13 +277,14 @@ class StaticRoutePlanner:
                     target_node=dst.name,
                     source_node=src_name,
                     source=src_loopback,
+                    protocol=protocol,
                 )
             table.append(entry)
             new_entries[dst_id] = entry
 
-        node.ipv4_routing_table = table
-        self._entry_cache[src_id] = new_entries
-        self._source_signatures[src_id] = signature
+        setattr(node, table_attr, table)
+        entry_cache[src_id] = new_entries
+        sig_cache[src_id] = signature
 
     def populate_dijkstra_igraph(
         self, graph, gs_array, sat_array, gs_ifaces, sat_ifaces
@@ -304,47 +328,63 @@ class StaticRoutePlanner:
 
         # Route to the exact loopback address.  A /32 is the stable target for
         # each node and never resolves to one of its link interfaces.
+        all_nodes = list(gs_array) + list(sat_array)
         prefix = 32
-        loopback_ips = {
-            node.id: node.loopback.ipv4 for node in list(gs_array) + list(sat_array)
-        }
+        loopback_ips = {node.id: node.loopback.ipv4 for node in all_nodes}
+
+        ipv6_enabled = self._ipv6_enabled()
+        loopback_ips_v6: dict[int, str] = {}
+        if ipv6_enabled:
+            for node in all_nodes:
+                ip6 = getattr(node.loopback, "ipv6", "") or ""
+                if not ip6:
+                    raise ValueError(
+                        f"Node {node.name} has no IPv6 loopback address while "
+                        "ipv6_enabled is True"
+                    )
+                loopback_ips_v6[node.id] = ip6
 
         dst_ids = [dst.id for dst in dst_array]
-        for gs_src in gs_array:
-            src_id = gs_src.id
-            src_ifaces = gs_ifaces.get(src_id)
-            self.install_source_routes(
-                node=gs_src,
-                src_id=src_id,
-                src_ifaces=src_ifaces,
-                src_loopback=loopback_ips[src_id],
-                src_name=gs_src.name,
-                dst_array=dst_array,
-                dst_ids=dst_ids,
-                signature=route_cache_signature(
-                    src_id, src_ifaces, dst_array, next_hops, loopback_ips
-                ),
-                loopback_ips=loopback_ips,
-                prefix=prefix,
-            )
-
-        for sat_src in sat_array:
-            src_id = sat_src.id
-            src_ifaces = sat_ifaces.get(src_id)
-            self.install_source_routes(
-                node=sat_src,
-                src_id=src_id,
-                src_ifaces=src_ifaces,
-                src_loopback=loopback_ips[src_id],
-                src_name=sat_src.name,
-                dst_array=dst_array,
-                dst_ids=dst_ids,
-                signature=route_cache_signature(
-                    src_id, src_ifaces, dst_array, next_hops, loopback_ips
-                ),
-                loopback_ips=loopback_ips,
-                prefix=prefix,
-            )
+        for sources, iface_table in ((gs_array, gs_ifaces), (sat_array, sat_ifaces)):
+            for src in sources:
+                src_id = src.id
+                src_ifaces = iface_table.get(src_id)
+                self.install_source_routes(
+                    node=src,
+                    src_id=src_id,
+                    src_ifaces=src_ifaces,
+                    src_loopback=loopback_ips[src_id],
+                    src_name=src.name,
+                    dst_array=dst_array,
+                    dst_ids=dst_ids,
+                    signature=route_cache_signature(
+                        src_id, src_ifaces, dst_array, next_hops, loopback_ips
+                    ),
+                    loopback_ips=loopback_ips,
+                    prefix=prefix,
+                    protocol="ipv4",
+                )
+                if ipv6_enabled:
+                    self.install_source_routes(
+                        node=src,
+                        src_id=src_id,
+                        src_ifaces=src_ifaces,
+                        src_loopback=loopback_ips_v6[src_id],
+                        src_name=src.name,
+                        dst_array=dst_array,
+                        dst_ids=dst_ids,
+                        signature=route_cache_signature(
+                            src_id,
+                            src_ifaces,
+                            dst_array,
+                            next_hops,
+                            loopback_ips_v6,
+                            family="ipv6",
+                        ),
+                        loopback_ips=loopback_ips_v6,
+                        prefix=128,
+                        protocol="ipv6",
+                    )
 
         active_source_ids = {node.id for node in gs_array}
         active_source_ids.update(sat.id for sat in sat_array)
@@ -356,6 +396,16 @@ class StaticRoutePlanner:
         self._entry_cache = {
             src_id: entries
             for src_id, entries in self._entry_cache.items()
+            if src_id in active_source_ids
+        }
+        self._ipv6_source_signatures = {
+            src_id: signature
+            for src_id, signature in self._ipv6_source_signatures.items()
+            if src_id in active_source_ids
+        }
+        self._ipv6_entry_cache = {
+            src_id: entries
+            for src_id, entries in self._ipv6_entry_cache.items()
             if src_id in active_source_ids
         }
 
@@ -417,6 +467,8 @@ class StaticRoutePlanner:
                 source=gs_src.loopback.ipv4,
             )
         )
+        if self._ipv6_enabled():
+            self._append_ipv6_route(gs_src, gs_dst, interface)
 
     def install_sat_to_gs_route(self, sat_src, gs_dst, path, iface_map) -> None:
         """Install a route entry on sat_src toward gs_dst.
@@ -448,5 +500,31 @@ class StaticRoutePlanner:
                 target_node=gs_dst.name,
                 source_node=sat_src.name,
                 source=sat_src.loopback.ipv4,
+            )
+        )
+        if self._ipv6_enabled():
+            self._append_ipv6_route(sat_src, gs_dst, interface)
+
+    @staticmethod
+    def _append_ipv6_route(src_node, dst_node, interface) -> None:
+        """Append a /128 IPv6 loopback route on *src_node* toward *dst_node*."""
+        dst_ip6 = getattr(dst_node.loopback, "ipv6", "") or ""
+        src_ip6 = getattr(src_node.loopback, "ipv6", "") or ""
+        gw_ip6 = getattr(interface.peer, "ipv6", "") or ""
+        if not dst_ip6 or not gw_ip6:
+            raise ValueError(
+                f"Cannot install IPv6 route from {src_node.name} to {dst_node.name}: "
+                "missing IPv6 loopback or peer interface address"
+            )
+        src_node.ipv6_routing_table.append(
+            RoutingEntry(
+                destination=dst_ip6,
+                gateway=gw_ip6,
+                interface=interface,
+                prefix=128,
+                protocol="ipv6",
+                target_node=dst_node.name,
+                source_node=src_node.name,
+                source=src_ip6,
             )
         )

@@ -95,6 +95,7 @@ def route_cache_signature(
     dst_array,
     next_hops: dict[int, dict[int, int]],
     loopback_ips: dict[int, str],
+    family: str = "ipv4",
 ) -> list[tuple[int, str, str, int | None]]:
     """Build the route-cache signature for one source.
 
@@ -110,6 +111,7 @@ def route_cache_signature(
         dst_array: Ordered list of destination nodes.
         next_hops: Mapping of destination ID to ``{src_id: next_hop}``.
         loopback_ips: Mapping of node ID to its exact loopback IP.
+        family: Address family (``"ipv4"`` or ``"ipv6"``).
 
     Returns:
         One ``(dst_id, destination, gateway, next_hop)`` tuple per
@@ -117,10 +119,12 @@ def route_cache_signature(
 
     Raises:
         ValueError: If a reachable destination's next hop has no entry in
-            *src_ifaces* or that interface has no peer. Silently falling
-            back to an on-link route would install a route the topology
-            cannot use.
+            *src_ifaces*, that interface has no peer, or the peer lacks an
+            address for *family*. Silently falling back to an on-link route
+            would install a route the topology cannot use.
     """
+    if family not in ("ipv4", "ipv6"):
+        raise ValueError(f"Unsupported address family: {family!r}")
     signature: list[tuple[int, str, str, int | None]] = []
     for dst in dst_array:
         next_hop = next_hops[dst.id].get(src_id)
@@ -138,6 +142,11 @@ def route_cache_signature(
                     f"Source {src_id} interface {interface.name!r} to next hop "
                     f"{next_hop} for destination {dst.id} has no peer"
                 )
-            gateway = interface.peer.ipv4
+            gateway = getattr(interface.peer, family, "") or ""
+            if family == "ipv6" and not gateway:
+                raise ValueError(
+                    f"Source {src_id} peer interface {interface.peer.name!r} to "
+                    f"next hop {next_hop} has no IPv6 address"
+                )
         signature.append((dst.id, loopback_ips[dst.id], gateway, next_hop))
     return signature

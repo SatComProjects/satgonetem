@@ -4,7 +4,11 @@ import shlex
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from satgonetem.traffic.flow import ThreadedFlow
+from satgonetem.traffic.flow import (
+    ThreadedFlow,
+    resolve_loopback_ip,
+    validate_ip_version,
+)
 
 if TYPE_CHECKING:
     from satgonetem.models.node import Node
@@ -28,8 +32,10 @@ class PingConfig:
     interval_sec: float = 0.2
     packet_size: int = 56
     preload: int = 2
+    ip_version: int = 4
 
     def __post_init__(self) -> None:
+        validate_ip_version(self.ip_version)
         if self.interval_sec < 0.002:
             raise ValueError(f"interval_sec must be > 0.002, got {self.interval_sec}")
         if self.preload < 1 or self.preload > 3:
@@ -45,8 +51,9 @@ class PingConfig:
         Returns:
             A complete ping command string ready for Node.execute_command.
         """
+        prefix = "ping -6" if self.ip_version == 6 else "ping"
         return (
-            f"ping -c {self.count}"
+            f"{prefix} -c {self.count}"
             f" -W {self.timeout_sec}"
             f" -i {self.interval_sec}"
             f" -s {self.packet_size}"
@@ -224,8 +231,8 @@ class PingFlow(ThreadedFlow):
     flow_name = "PingFlow"
 
     def _execute(self) -> PingResults:
-        dst_ip = self.destination.loopback.ipv4
-        bind_ip = self.source.loopback.ipv4
+        dst_ip = resolve_loopback_ip(self.destination, self.config.ip_version)
+        bind_ip = resolve_loopback_ip(self.source, self.config.ip_version)
         command = self.config.build_command(dst_ip, bind_ip)
         # ping exits 1 when every probe is lost; the summary is still valid.
         raw = self.source.execute_command(command, ok_exit_codes=(0, 1))
@@ -239,8 +246,8 @@ class PingFlow(ThreadedFlow):
         return PingResults(raw_output=raw, config=self.config)
 
     def _stop_process(self) -> None:
-        dst_ip = self.destination.loopback.ipv4
-        bind_ip = self.source.loopback.ipv4
+        dst_ip = resolve_loopback_ip(self.destination, self.config.ip_version)
+        bind_ip = resolve_loopback_ip(self.source, self.config.ip_version)
         pattern = f"[p]ing .*-I {bind_ip} .* {dst_ip}"
         self.source.execute_command(
             f"pkill -f {shlex.quote(pattern)} 2>/dev/null; true", detach=True
@@ -270,8 +277,8 @@ def run_ping(
         RuntimeError: If source.execute_command does not return a string
             (e.g. the container is not running).
     """
-    dst_ip = destination.loopback.ipv4
-    bind_ip = source.loopback.ipv4
+    dst_ip = resolve_loopback_ip(destination, config.ip_version)
+    bind_ip = resolve_loopback_ip(source, config.ip_version)
     command = config.build_command(dst_ip, bind_ip)
 
     # ping exits 1 when every probe is lost; the summary is still valid.

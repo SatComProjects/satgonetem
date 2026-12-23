@@ -9,15 +9,143 @@ mixin keeps same-named delegates because ``DummySync`` test harnesses override
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any
 
 from sat_com_model.models import InterSatelliteLinkDirection
 from sat_com_model.models import Link as SatComLink
 
 from satgonetem.models.ground_station import GroundStation
-from satgonetem.models.link import Link
+from satgonetem.models.link import Link, OpticalEndpointMetrics, OpticalLinkMetrics
 from satgonetem.models.satellite import Satellite
 from satgonetem.utils.utils import distance_3d_km, distance_3d_km_many
+
+_ISL_DIRECTION_MAP: dict[InterSatelliteLinkDirection, str] = {
+    InterSatelliteLinkDirection.ORBITAL: "Orbital",
+    InterSatelliteLinkDirection.ADJACENT: "Adjacent",
+    InterSatelliteLinkDirection.INTER_SHELL: "InterShell",
+    InterSatelliteLinkDirection.UNDEFINED: "Undefined",
+}
+
+
+def _finite_float(value: Any) -> float | None:
+    """Return *value* as a finite float, or ``None`` if absent/invalid."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return None
+    return numeric if math.isfinite(numeric) else None
+
+
+def _terminal_id(terminal: Any) -> str | None:
+    if terminal is None:
+        return None
+    tid = getattr(terminal, "terminal_id", None)
+    return str(tid) if tid is not None else None
+
+
+def _endpoint_metrics_from_constraint(
+    constraint: Any,
+) -> OpticalEndpointMetrics | None:
+    if constraint is None:
+        return None
+    metrics = OpticalEndpointMetrics(
+        azimuth_deg=_finite_float(getattr(constraint, "azimuth_angle_degree", None)),
+        relative_azimuth_deg=_finite_float(
+            getattr(constraint, "relative_azimuth_angle_degree", None)
+        ),
+        elevation_deg=_finite_float(
+            getattr(constraint, "elevation_angle_degree", None)
+        ),
+        angular_velocity_deg_s=_finite_float(
+            getattr(constraint, "angular_velocity_rate_degree_per_second", None)
+        ),
+        estimated_duration_s=_finite_float(
+            getattr(constraint, "estimated_duration", None)
+        ),
+    )
+    if not metrics.to_dict():
+        return None
+    return metrics
+
+
+def is_satcom_link_active(sat_com_link: Any, *, default_disabled: bool = False) -> bool:
+    """Return True when *sat_com_link* is neither disabled nor temporarily unavailable."""
+    base_active = bool(
+        getattr(
+            sat_com_link,
+            "is_active",
+            not getattr(sat_com_link, "disabled", default_disabled),
+        )
+    )
+    return base_active and not bool(
+        getattr(sat_com_link, "temporary_unavailable", False)
+    )
+
+
+def extract_optical_metrics_from_satcom_link(
+    sat_com_link: Any,
+) -> OpticalLinkMetrics | None:
+    """Extract pure-domain :class:`OpticalLinkMetrics` from an ISL sat_com link."""
+    if getattr(sat_com_link, "type", None) != "InterSatelliteLink":
+        return None
+
+    raw_model = getattr(sat_com_link, "optical_link_model", None)
+    model: str | None = None
+    if raw_model is not None:
+        model = str(getattr(raw_model, "value", raw_model))
+
+    term_a = _terminal_id(getattr(sat_com_link, "source_optical_terminal", None))
+    term_b = _terminal_id(getattr(sat_com_link, "destination_optical_terminal", None))
+    src_constraint = getattr(sat_com_link, "source_constraint", None)
+    dst_constraint = getattr(sat_com_link, "destination_constraint", None)
+
+    src_ep = _endpoint_metrics_from_constraint(src_constraint)
+    dst_ep = _endpoint_metrics_from_constraint(dst_constraint)
+
+    range_rate = _finite_float(getattr(src_constraint, "range_rate", None))
+    if range_rate is None:
+        range_rate = _finite_float(getattr(dst_constraint, "range_rate", None))
+
+    los_min_alt = _finite_float(getattr(src_constraint, "los_min_altitude_km", None))
+    if los_min_alt is None:
+        los_min_alt = _finite_float(
+            getattr(dst_constraint, "los_min_altitude_km", None)
+        )
+
+    if (
+        model is None
+        and term_a is None
+        and term_b is None
+        and range_rate is None
+        and los_min_alt is None
+        and src_ep is None
+        and dst_ep is None
+    ):
+        return None
+
+    return OpticalLinkMetrics(
+        model=model,
+        terminal_a_id=term_a,
+        terminal_b_id=term_b,
+        range_rate_km_s=range_rate,
+        los_min_altitude_km=los_min_alt,
+        source=src_ep,
+        destination=dst_ep,
+    )
+
+
+def apply_satcom_optical_state(link: Any, sat_com_link: Any) -> None:
+    """Copy optical metrics and availability state from *sat_com_link* to *link*."""
+    if getattr(sat_com_link, "type", None) != "InterSatelliteLink":
+        return
+    link.temporary_unavailable = bool(
+        getattr(sat_com_link, "temporary_unavailable", False)
+    )
+    link.recovery_time = getattr(sat_com_link, "recovery_time", None)
+    link.optical_metrics = extract_optical_metrics_from_satcom_link(sat_com_link)
 
 
 def create_link_from_satcom_link(manager: Any, sat_com_link: SatComLink) -> Link:
@@ -76,7 +204,7 @@ def create_link_from_satcom_link(manager: Any, sat_com_link: SatComLink) -> Link
             raise TypeError(f"Expected Satellite in satellites, got {type(unexpected)}")
 
     link_type = getattr(sat_com_link, "type", "Link")
-    link_is_active = not getattr(sat_com_link, "disabled", True)
+    link_is_active = is_satcom_link_active(sat_com_link, default_disabled=True)
 
     link_distance = (
         distance_3d_km(
@@ -95,11 +223,6 @@ def create_link_from_satcom_link(manager: Any, sat_com_link: SatComLink) -> Link
         "inter_satellite_direction",
         InterSatelliteLinkDirection.UNDEFINED,
     )
-    link_direction_map = {
-        InterSatelliteLinkDirection.ORBITAL: "Orbital",
-        InterSatelliteLinkDirection.ADJACENT: "Adjacent",
-        InterSatelliteLinkDirection.UNDEFINED: "Undefined",
-    }
 
     if link_type == "InterSatelliteLink":
         default_capacity_kbps = manager.isl_link_capacity
@@ -115,7 +238,7 @@ def create_link_from_satcom_link(manager: Any, sat_com_link: SatComLink) -> Link
         target=link_destination,
         distance=link_distance,
         type=link_type,
-        direction=link_direction_map.get(link_direction_id, "Undefined"),
+        direction=_ISL_DIRECTION_MAP.get(link_direction_id, "Undefined"),
         is_active=link_is_active,
         default_capacity_kbps=default_capacity_kbps,
         use_budget=manager.use_budget,
@@ -124,6 +247,7 @@ def create_link_from_satcom_link(manager: Any, sat_com_link: SatComLink) -> Link
         jitter=getattr(manager, "link_jitter_ms", 0),
     )
     link.satcom_object = sat_com_link
+    apply_satcom_optical_state(link, sat_com_link)
     return link
 
 
@@ -196,9 +320,6 @@ def create_test_link(manager: Any, node1: Any, node2: Any) -> Link | None:
             loss=getattr(manager, "link_loss_percent", 0.0),
             jitter=getattr(manager, "link_jitter_ms", 0),
         )
-
-        # Ensure delay is an integer
-        test_link.delay = int(test_link.delay) if test_link.delay else 1
 
         # Mark the link for addition
         test_link.to_add = True
