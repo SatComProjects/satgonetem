@@ -266,9 +266,15 @@ class GoNetEmLifecycleMixin(GoNetEmClientMixin):
                     if progress_cb:
                         progress_cb("CLOSE_NODE_CLOSE", node_close, node_count)
             if node_count and node_close != node_count:
-                raise RuntimeError(
-                    "GoNetEmLauncher: ProjectClose incomplete: "
-                    f"closed {node_close} of {node_count} node(s)"
+                # Close progress is best effort; the final batched events can
+                # race with the gRPC stream shutdown after the server has
+                # already removed the project. A cleanly completed stream is
+                # the success signal.
+                logging.warning(
+                    "GoNetEmLauncher: ProjectClose progress incomplete: "
+                    "reported %d of %d node(s) closed; treating clean stream end as success",
+                    node_close,
+                    node_count,
                 )
         except Exception as exc:
             logging.error("GoNetEmLauncher: ProjectClose failed: %s", exc)
