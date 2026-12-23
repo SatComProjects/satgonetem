@@ -44,7 +44,14 @@ from collections.abc import Callable
 
 from pyroute2 import IPRoute
 
+from satgonetem.launchers.gonetem_project import _delay_ns
 from satgonetem.ports import CommandRunner, default_runner, local_container_pid
+
+
+def _tc_delay(delay_ms: float) -> str:
+    ns = _delay_ns(delay_ms)
+    return f"{ns}ns" if ns % 1_000_000 else f"{ns // 1_000_000}ms"
+
 
 CLONE_NEWNET = 0x40000000
 HOST_NS_PATH = "/proc/1/ns/net"
@@ -562,7 +569,7 @@ class HILManager:
             return False
 
     def _apply_qos(
-        self, sat_name: str, sat_pid: int, gnd_id: int, delay_ms: int, rate_kbps: int
+        self, sat_name: str, sat_pid: int, gnd_id: int, delay_ms: float, rate_kbps: int
     ) -> bool:
         """
         Apply netem+TBF qdiscs to the SAT-side interface of a HIL link.
@@ -583,9 +590,8 @@ class HILManager:
             best-effort kernel tuning hint and does not fail the link.
         """
         sat_iface = f"eth{gnd_id}"
-        delay_ms = max(delay_ms, 1)
         rate_mbit = max(rate_kbps / 1000, 0.001)
-        burst_bytes = max(rate_kbps * delay_ms // 8, 1500)
+        burst_bytes = max(int(rate_kbps * delay_ms / 8), 1500)
         netem_limit = f" limit {self._netem_limit}" if self._netem_limit > 0 else ""
         success = True
 
@@ -609,7 +615,7 @@ class HILManager:
                 sat_pid,
                 [
                     f"qdisc add dev {sat_iface} root handle 1: netem"
-                    f" delay {delay_ms}ms{netem_limit}",
+                    f" delay {_tc_delay(delay_ms)}{netem_limit}",
                     f"qdisc add dev {sat_iface} parent 1:1 handle 10: tbf"
                     f" rate {rate_mbit:.3f}mbit burst {burst_bytes}b limit {burst_bytes}b",
                 ],
@@ -748,7 +754,7 @@ class HILManager:
             self._delete_sat_veth(sat.name, sat_pid, gnd.id)
             return False
 
-        delay_ms = max(int(link.delay), 1)
+        delay_ms = link.delay
         rate_kbps = self._link_capacity_kbps(link)
         if not self._apply_qos(sat.name, sat_pid, gnd.id, delay_ms, rate_kbps):
             # A partially configured QoS path is not a working link. Tear the
@@ -822,10 +828,10 @@ class HILManager:
             )
             return False
 
-        delay_ms = max(int(link.delay), 1)
+        delay_ms = link.delay
         rate_kbps = self._link_capacity_kbps(link)
         rate_mbit = max(rate_kbps / 1000, 0.001)
-        burst_bytes = max(rate_kbps * delay_ms // 8, 1500)
+        burst_bytes = max(int(rate_kbps * delay_ms / 8), 1500)
         netem_limit = f" limit {self._netem_limit}" if self._netem_limit > 0 else ""
 
         try:
@@ -833,14 +839,14 @@ class HILManager:
                 sat_pid,
                 [
                     f"qdisc change dev {sat_iface} root handle 1: netem"
-                    f" delay {delay_ms}ms{netem_limit}",
+                    f" delay {_tc_delay(delay_ms)}{netem_limit}",
                     f"qdisc change dev {sat_iface} parent 1:1 handle 10: tbf"
                     f" rate {rate_mbit:.3f}mbit burst {burst_bytes}b limit {burst_bytes}b",
                 ],
                 runner=self._command_runner,
             )
             logging.debug(
-                "HIL: updated %s in %s: delay=%dms rate=%dkbps",
+                "HIL: updated %s in %s: delay=%.12gms rate=%dkbps",
                 sat_iface,
                 sat.name,
                 delay_ms,

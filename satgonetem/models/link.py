@@ -24,6 +24,11 @@ DEFAULT_DOWNLINK_FREQ_GHZ = 19.0
 DEFAULT_UPLINK_FREQ_GHZ = 29.0
 
 
+def _propagation_ms(distance_m: float) -> float:
+    """Round light travel time once to the nearest netem nanosecond."""
+    return round(distance_m * 1_000_000_000 / 299_792_458) / 1_000_000
+
+
 def validate_loss(loss: float) -> float:
     """Return *loss* as a finite percentage in ``[0, 100]``.
 
@@ -178,7 +183,7 @@ class Link:
 
         self.peer_interfaces: list[Interface] = []
 
-        self.delay = int((self.distance / 299_792_458) * 1000)  # in ms, speed of light
+        self.delay = _propagation_ms(self.distance)
 
         # gRPC related flags
         self.to_update = False
@@ -491,11 +496,11 @@ class Link:
                 (for example from a sat_com_topology event). When provided,
                 reused by link-budget capacity computation.
         """
-        new_delay = int((new_distance / 299_792_458) * 1000)  # ms, speed of light
+        new_delay = _propagation_ms(new_distance)
 
         # Keep the exact distance current even when the rounded delay does not
         # change; consumers such as routing and diagnostics need the precise
-        # value, not a value quantised to the millisecond delay bucket.
+        # value, not a value quantised to the nanosecond delay bucket.
         distance_changed = new_distance != self.distance
         elevation_changed = (
             elevation_deg is not None and elevation_deg != self.elevation_deg

@@ -6,7 +6,7 @@ import logging
 from typing import Any
 
 import satgonetem.proto.netem_pb2_grpc as netem_grpc
-from satgonetem.launchers.gonetem_project import _tbf_qos
+from satgonetem.launchers.gonetem_project import _delay_ns, _tbf_qos
 from satgonetem.proto import netem_pb2
 
 
@@ -27,7 +27,9 @@ class GoNetEmClientMixin:
         return self._client
 
     def _link_request(self, link) -> netem_pb2.LinkRequest:  # type: ignore[name-defined]
-        delay_ms = max(int(link.delay), 1)
+        delay_ns = _delay_ns(link.delay)
+        delay_ms = delay_ns / 1_000_000
+        legacy_ms = max(int(delay_ms), 1)
         loss = float(getattr(link, "loss", 0) or 0)
         jitter = int(getattr(link, "jitter", 0) or 0)
         use_budget = bool(getattr(link, "use_budget", False))
@@ -37,7 +39,8 @@ class GoNetEmClientMixin:
         burst1, buffer1 = _tbf_qos(p1_kbps, delay_ms)
         burst2, buffer2 = _tbf_qos(p2_kbps, delay_ms)
         qos1 = netem_pb2.LinkConfig.QoSConfig(
-            delay=delay_ms,
+            delay=legacy_ms,
+            delay_ns=delay_ns,
             rate=p1_kbps,
             loss=loss1,
             jitter=jitter,
@@ -47,7 +50,8 @@ class GoNetEmClientMixin:
             txqueuelen=self.txqueuelen,
         )
         qos2 = netem_pb2.LinkConfig.QoSConfig(
-            delay=delay_ms,
+            delay=legacy_ms,
+            delay_ns=delay_ns,
             rate=p2_kbps,
             loss=loss2,
             jitter=jitter,

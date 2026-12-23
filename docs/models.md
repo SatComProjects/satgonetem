@@ -260,7 +260,7 @@ link = Link(
     type="GroundStationLink",
     default_capacity_kbps=100_000,
 )
-assert link.delay == 4            # int(distance / c * 1000)
+assert link.delay == 4.002769
 ```
 
 ### Constructor arguments
@@ -283,18 +283,16 @@ assert link.delay == 4            # int(distance / c * 1000)
 
 ### Delay and distance
 
-`delay` is an integer number of milliseconds:
+`delay` is measured in milliseconds and rounded to the nearest nanosecond.
 
 ```text
-delay_ms = int(distance_m / 299_792_458 * 1000)
+delay_ms = round(distance_m * 1_000_000_000 / 299_792_458) / 1_000_000
 ```
 
-Because it is truncated, two distances within the same millisecond produce
-the same `delay`. `distance` itself remains the precise value and is what
-routing weights use.
+Routing weights use the original distance in metres.
 
 `update_distance_and_delay(new_distance)` recomputes the delay and sets
-`to_update` when the millisecond value changes. It also refreshes budget-based
+`to_update` when the nanosecond value changes. It also refreshes budget-based
 capacity when the distance of a ground-station link changes.
 
 ### Optical ISL metrics

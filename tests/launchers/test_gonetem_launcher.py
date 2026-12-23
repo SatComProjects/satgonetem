@@ -408,6 +408,13 @@ def test_link_request_includes_corrected_tbf_values(launcher):
     assert request.link.peer1qos.buffer == pytest.approx(2.6112)
     assert request.link.peer2qos.burst == 2014
 
+    link.delay = 0.123457
+    request = launcher._link_request(link)
+    for qos in (request.link.peer1qos, request.link.peer2qos):
+        assert qos.delay_ns == 123457
+        assert qos.delay == 1
+        assert qos.buffer == pytest.approx(1 + 2014 * 8 / (1000 * link.delay))
+
 
 def test_link_request_includes_configured_queue_length(launcher):
     launcher.netem_limit = 5000

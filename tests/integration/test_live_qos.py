@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -30,7 +31,7 @@ def test_live_qdiscs_show_netem_and_tbf(live_topology: TopologyManager) -> None:
 
     for link in topology.get_links():
         assert link.is_active, f"{link.get_names()} is not active"
-        expected_delay = max(int(link.delay), 1)
+        expected_delay = max(link.delay, 0.000001)
         expected_rate = f"rate {link.get_capacity() // 1000}Mbit"
         for node, interface in _endpoint_interfaces(link):
             iname = interface.get_iname()
@@ -44,9 +45,11 @@ def test_live_qdiscs_show_netem_and_tbf(live_topology: TopologyManager) -> None:
             assert expected_rate in qdiscs, (
                 f"{node.name}/{iname}: expected {expected_rate!r}:\n{qdiscs}"
             )
-            assert f"delay {expected_delay}ms" in qdiscs, (
-                f"{node.name}/{iname}: expected delay {expected_delay}ms:\n{qdiscs}"
-            )
+            details = json.loads(node.execute_command(f"tc -j qdisc show dev {iname}"))
+            netem = next(q for q in details if q["kind"] == "netem")
+            # tc JSON reports seconds and may print only six decimal places.
+            actual_ms = netem["options"]["delay"]["delay"] * 1000
+            assert actual_ms == pytest.approx(expected_delay, abs=0.0005)
             assert f"limit {netem_limit}" in qdiscs, (
                 f"{node.name}/{iname}: expected netem limit {netem_limit}:\n{qdiscs}"
             )

@@ -91,7 +91,7 @@ class MetricsCollector:
                     getattr(link, "is_active", True) and getattr(link, "admin_up", True)
                 ),
                 "admin_up": bool(getattr(link, "admin_up", True)),
-                "delay_ms": int(getattr(link, "delay", 0) or 0),
+                "delay_ms": float(getattr(link, "delay", 0) or 0),
                 "capacity_kbps": int(getattr(link, "get_capacity", lambda: 0)() or 0),
                 "loss_percent": float(getattr(link, "loss", 0.0) or 0.0),
                 "jitter_ms": int(getattr(link, "jitter", 0) or 0),

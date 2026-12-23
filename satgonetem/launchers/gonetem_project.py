@@ -49,7 +49,12 @@ def _yaml_scalar(value: object) -> str:
     return quoted
 
 
-def _tbf_qos(rate_kbps: int, delay_ms: int) -> tuple[int, float]:
+def _delay_ns(delay_ms: float) -> int:
+    """GoNetEm requires positive latency for rate shaping and jitter."""
+    return max(1, round(delay_ms * 1_000_000))
+
+
+def _tbf_qos(rate_kbps: int, delay_ms: float) -> tuple[int, float]:
     """Return TBF burst bytes and BDP multiplier for a link.
 
     gonetem computes ``limit = buffer * rate * delay / 8``. Choosing the
@@ -57,7 +62,6 @@ def _tbf_qos(rate_kbps: int, delay_ms: int) -> tuple[int, float]:
     to ``burst + BDP`` without changing the server.
     """
     rate_kbps = int(rate_kbps)
-    delay_ms = max(int(delay_ms), 1)
     if rate_kbps <= 0:
         return 0, 0.0
 
@@ -235,7 +239,7 @@ class GoNetEmProjectBuilder:
         for link in links:
             if not getattr(link, "is_active", True):
                 continue
-            delay = max(int(link.delay), 1)
+            delay = _delay_ns(link.delay) / 1_000_000
             fallback_rate = link.get_capacity()
             p1_raw = getattr(link, "peer1_capacity", None)
             p2_raw = getattr(link, "peer2_capacity", None)
@@ -243,6 +247,7 @@ class GoNetEmProjectBuilder:
             rate2 = fallback_rate if p2_raw is None else int(p2_raw)
             burst1, buffer1 = _tbf_qos(rate1, delay)
             burst2, buffer2 = _tbf_qos(rate2, delay)
+            delay_text = f"{delay:.6f}".rstrip("0").rstrip(".")
             queue = f"limit: {self.netem_limit}, txqueuelen: {self.txqueuelen}"
             use_budget = bool(getattr(link, "use_budget", False))
             loss = float(getattr(link, "loss", 0.0) or 0.0)
@@ -258,9 +263,9 @@ class GoNetEmProjectBuilder:
             result += (
                 f" - {{peer1: {peer1},"
                 f" peer2: {peer2},"
-                f" peer1qos: {{ rate: {rate1}, buffer: {buffer1},{loss_token1} jitter: {jitter}, delay: {delay}, burst: {burst1}, {queue}}},"
-                f" peer2qos: {{ rate: {rate2}, buffer: {buffer2},{loss_token2} jitter: {jitter}, delay: {delay}, burst: {burst2}, {queue}}}}}"
-                f" #Latency of {delay}ms \n"
+                f" peer1qos: {{ rate: {rate1}, buffer: {buffer1},{loss_token1} jitter: {jitter}, delay: {delay_text}, burst: {burst1}, {queue}}},"
+                f" peer2qos: {{ rate: {rate2}, buffer: {buffer2},{loss_token2} jitter: {jitter}, delay: {delay_text}, burst: {burst2}, {queue}}}}}"
+                f" #Latency of {delay_text}ms \n"
             )
         return result
 
