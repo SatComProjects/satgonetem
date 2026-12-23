@@ -207,6 +207,15 @@ def test_write_links_emits_nonzero_loss_and_jitter_for_both_peers():
         assert qos["jitter"] == 15
 
 
+def test_write_links_preserves_nanoseconds():
+    sat = _satellite(0, "Sat0")
+    gnd = _ground_station(2, "Gnd0")
+    link = FakeLink(sat, gnd, capacity=2000, delay=0.123457)
+    launcher = _launcher(_topology({0: sat}, {2: gnd}, {"sat-gnd": link}))
+    config = yaml.safe_load(launcher.get_gonetem_topology())["links"][0]
+    assert config["peer1qos"]["delay"] == config["peer2qos"]["delay"] == 0.123457
+
+
 def test_write_links_default_yaml_keeps_no_loss_and_zero_jitter():
     sat = _satellite(0, "Sat0")
     gnd = _ground_station(2, "Gnd0")

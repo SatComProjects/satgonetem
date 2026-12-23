@@ -321,9 +321,6 @@ def create_test_link(manager: Any, node1: Any, node2: Any) -> Link | None:
             jitter=getattr(manager, "link_jitter_ms", 0),
         )
 
-        # Ensure delay is an integer
-        test_link.delay = int(test_link.delay) if test_link.delay else 1
-
         # Mark the link for addition
         test_link.to_add = True
 

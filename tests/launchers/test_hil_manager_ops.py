@@ -1497,3 +1497,12 @@ def test_hil_resolves_local_pid_only_when_requested():
     assert manager._resolve_sat_pid(sat) == 123
     resolve.assert_called_once_with("prj", "Sat1")
     assert not hasattr(sat, "container_pid")
+
+
+def test_hil_fractional_delay_uses_nanoseconds(monkeypatch):
+    manager = HILManager({"Gnd0": "eth1"})
+    tc = MagicMock()
+    monkeypatch.setattr(hil_manager, "_run_tc_batch", tc)
+    monkeypatch.setattr(hil_manager, "_run_ip_batch", MagicMock())
+    assert manager._apply_qos("Sat1", 4321, 0, delay_ms=0.123457, rate_kbps=1000)
+    assert "netem delay 123457ns" in tc.call_args.args[1][0]

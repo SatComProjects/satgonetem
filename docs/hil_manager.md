@@ -131,7 +131,7 @@ corresponding to the natural handover break period.
 
 Only the satellite-side interface carries emulated qdiscs:
 
-- `netem delay {ms}ms` - propagation delay computed from orbital distance
+- `netem delay {ns}ns` (or whole milliseconds) - propagation delay computed from orbital distance
   at the speed of light.
 - `tbf rate {mbit}mbit` - capacity from `peer1_capacity`, `capacity`, or
   the configured `gnd_capacity_kbps` default, in that priority order.

@@ -236,7 +236,8 @@ one `QoSConfig` per direction:
 | Field | Type | Unit / note |
 |---|---|---|
 | `loss` | float | Packet loss percentage (0–100), forwarded for both peers |
-| `delay` | int | Milliseconds |
+| `delay` | int | Legacy whole milliseconds |
+| `delay_ns` | int64 | Nanoseconds, takes precedence over `delay` when nonzero |
 | `jitter` | int | Milliseconds |
 | `rate` | int | kbps |
 | `buffer` | float | TBF buffer factor |

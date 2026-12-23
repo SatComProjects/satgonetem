@@ -183,16 +183,17 @@ random (a temporary file in `dest_dir`), so use the returned path.
 For each active link, the generated topology sets:
 
 ```text
-delay = max(int(link.delay), 1) ms
+delay = max(link.delay, 0.000001) ms
 rate  = link.get_capacity()          # peer1 capacity
 limit = link_netem_limit
 txqueuelen = link_txqueuelen
 ```
 
-Both directions receive the same `rate` in the generated YAML. Per-direction
-capacities (`peer1_capacity` / `peer2_capacity`) are used by later
-`LinkUpdate`/`LinkUpdateMany` calls, so an asymmetric budget link can become
-asymmetric only after the first dynamic update.
+The YAML and live requests use each direction's capacity. Delay has a 1 ns
+minimum so zero-distance links can use rate shaping. Update GoNetEm before
+opening fractional-delay projects. Dynamic requests include both `delay_ns`
+and a whole-millisecond fallback for older servers. Kernel scheduling and
+host load affect actual packet timing.
 
 The helper `_tbf_qos(rate_kbps, delay_ms)` computes a burst of
 `rate_bytes_per_sec / 250 + 1514` bytes and a buffer factor chosen so that
@@ -200,8 +201,7 @@ GoNetEm's `limit = buffer × rate × delay / 8` equals `burst + BDP`. Zero rate
 returns `(0, 0.0)`.
 
 The generated YAML uses `jitter: <link.jitter>` (default `0`) and emits a
-`loss:` token only when `link.loss` is non-zero, so projects generated with
-default links are byte-identical to earlier releases. `_link_request()`, used
+`loss:` token only when `link.loss` is non-zero. `_link_request()`, used
 for dynamic updates, forwards `link.loss` (default 0.0) and `link.jitter`
 (default 0) to both peer QoS mappings.
 

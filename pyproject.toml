@@ -28,7 +28,9 @@ dependencies = [
     "matplotlib>=3.10.0",
     "networkx>=3.4.0",
     "numpy>=2.2.0",
-    "Pillow>=11.2.0",
+    # Replace the upstream GHSA-rr9w-vmjp-9cg9 fix with a patched release when available.
+    "Pillow>=11.2.0; python_version < '3.11'",
+    "Pillow @ git+https://github.com/python-pillow/Pillow.git@f1d7ae17507a9131ee5f7599dd045a6ef4d40e08 ; python_version >= '3.11'",
     "protobuf>=6.31.1",
     "PyYAML>=6.0.0",
     "sgp4>=2.23",

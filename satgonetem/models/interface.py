@@ -23,7 +23,7 @@ class Interface:
         self.previously_active: bool = True
 
         self.type: str = iface_type  # Type of interface, e.g., GndLink or ISL
-        self.delay: int = 0
+        self.delay: float = 0
         self.mac_address: str | None = None
 
     def set_ipv4(self, ip_address: str, prefix_len: int | None = None) -> None:
